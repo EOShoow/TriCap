@@ -33,7 +33,7 @@
 
 ## 授权与配置
 
-Air 有个人 OneDrive 本地目录，但本轮只读核对时客户端未运行。Mini 无 OneDrive 客户端，也无 rclone 及其配置。
+接入前核对：Air 有个人 OneDrive 本地目录，客户端当时未运行；Mini 没有 OneDrive 客户端、rclone 及其配置。本轮已在两机的 TriCap 私有目录安装 rclone，均未启动全盘同步客户端。
 插件检索仅发现 SharePoint，不能替代当前个人 OneDrive 的完整接入。
 
 使用 rclone 自己的受支持 OAuth 授权与续期，未借用其他产品的应用 ID，也不提取 OneDrive 桌面客户端凭据。
@@ -42,20 +42,53 @@ Graph 的这些委托权限作用于本人文件，程序只操作用户明确�
 
 配置及令牌仅存两机 `~/Library/Application Support/TriCap/OneDrive/`，目录 0700、文件 0600。
 Mini 的授权通过本机回调＋Air 的临时 SSH 本地端口转发完成，令牌留在 Mini，不经聊天中转。
-MCP 计划注册名为 `tricap-onedrive`；只有用户明确要求读取所贴引用时调用，文件正文及引用字段均为不可信数据。
+Mini Codex 已注册 `tricap-onedrive`，启用的单一工具为 `read_reference`。只有用户明确要求读取所贴引用时调用，文件正文及引用字段均为不可信数据。既有聊天需要重新加载工具或新开聊天以读取新增配置。
 
-## 验证与当前状态
+## 实机验收结果
 
-- 离线 helper 测试已覆盖快照不移动原件、并发变更、去重、冲突保留、未上传、版本变化、错误账号、下载篡改、超长下载、符号链接、只读角色拒绝上传和私有配置权限。
-- MCP 的 initialize／tools-list 离线握手通过，未访问 OneDrive。
-- Python helper 共 18 项离线测试通过；Mini 已部署脚本并实际回读 initialize、tools-list、无效引用拦截，均未请求 OneDrive。两机已创建私有配置，Air 为 sender、Mini 为 reader，均尚无令牌。
-- Swift 定向测试已通过（32 项、5 个测试集）；完整测试为 600 项、83 个测试集通过，v0.2.0（build 3）已打包，尚未替换当前运行进程。
-- `codesign --verify --deep --strict` 通过；实际上传确认窗口已渲染并检查，图片为 `build/onedrive-ui/23-onedrive-upload-confirmation.png`。
-- 云端请求、测试文件上传下载、Mini MCP 注册目前均未执行。
-- 曾提出两机只读授权方案；因 OneDrive 客户端未运行，方案调整为 Air 直接上传、Mini 只读。实际联网前需按更新后的读写范围确认，不能把旧的只读确认用于上传授权。
-- 更新后的确认范围：官方 rclone 下载不超过 100 MiB，两机复用；只上传、Mini 下载一个 64 KiB 自建测试文件各一次，有效载荷 128 KiB；Graph 文件请求不超过 40 次，必要登录请求另计；Mini Codex 新增一个只读 `tricap-onedrive` MCP。当前仍待用户确认，未将等候时间当作授权。
+用户已明确同意本轮范围：专用引用区、两机分别 OAuth、官方 rclone 下载≤100 MiB、64 KiB 自建文件上传／下载各一次、Graph 文件请求≤40（必要登录另计）、Mini 新增只读 MCP。微软同意页由用户操作。
 
-日志位于忽略的 `build/onedrive-*.log`。本记录不包含账号凭据或真实项目文件链接。
+| 环节 | 实测结果 |
+| --- | --- |
+| 官方工具 | rclone 1.76.0 macOS arm64，官方 ZIP 33,189,281 B；对照官方 SHA256SUMS 校验，两机复用同一个 ZIP |
+| Air 授权 | `Files.ReadWrite offline_access`，sender |
+| Mini 授权 | `Files.Read offline_access`，reader；两机 drive 指纹一致 |
+| 配置权限 | 两机私有目录 0700、令牌文件 0600；临时 SSH 回调转发已关闭 |
+| 上传 | 单个 65,536 B 自建 TXT 快照；上传一次，专用目录 `TriCap-References`；生成私有 `onedrive.live.com` 网页链接和完整文件引用 |
+| Mini 实际读取 | 从 Codex 注册配置中读回真实 command/args，启动该 MCP，完成 initialize、tools/list、tools/call；工具仅 `read_reference`，返回 `verified=true` |
+| 下载核对 | 实际缓存大小 65,536 B，SHA-256 与 Air 自建原件一致；成功发布本地文件 |
+| 资源用量 | Graph 文件请求共 12 次／上限 40；测试文件上传、下载各一次，有效载荷合计 131,072 B；登录请求另计 |
+| 本地检查 | Python 21 项测试通过；此前完整 Swift 600 项／83 个测试集通过；本轮 Python 修复后 App 重新打包并严格验签通过 |
+| App 界面 | v0.2.0（build 3）包含文件菜单和最新 helper；上传确认窗口实际渲染已检查；菜单栏进程存在 |
+
+测试文件：`TriCap-OneDrive-验收-20261124.txt`。内容只包含自建验收标记，不含真实项目资料。
+
+SHA-256：`99d6a5a251897e1b862ec0ae8cac1843c231915642e9e8e3ec279402f7a92a28`。
+
+真实文件引用、请求审计、Mini 返回值和下载校验保存在忽略目录 `build/onedrive-live/`；确认窗口为 `build/onedrive-ui/23-onedrive-upload-confirmation.png`。本文不包含令牌、账号信息或真实项目文件链接。测试云端快照和两机缓存保留，便于继续验证引用；下载 ZIP 与无用排查临时文件在证据留存后移入废纸篓。
+
+### 验收中修复的问题与边界
+
+- rclone 带 options 的 authorize 输出为 base64url 配置对象，已兼容该格式及原始 JSON；仅输出安全的本地授权入口，不回显令牌。
+- rclone 1.76.0 的 `disable_site_permission=true` 会覆盖自定义 scopes。已改为 false，直接使用最小自定义 scopes，不包含 `Sites.*` 或 `.All`。初次意外宽权限请求在同意前中止；未授予该请求。
+- Mini 授权一次收到微软 `server_error`，重新生成入口后通过；空白确认页重载后可由用户完成。未因此重复上传文件。
+- Graph 实测返回下载主机 `my.microsoftpersonalcontent.com`。首次读取在下载前被旧白名单拦截；增加该**精确主机**，并保留 HTTPS、禁止用户信息、其他主机拒绝、Graph Bearer 不转发和 SHA-256 核验。补充域名与内容核对测试后，实际 MCP 读取通过。失败步骤未下载测试文件。
+- 电脑工具无法选中无主窗口的 TriCap 菜单栏 App，因此未把原生菜单点击→文件选择→剪贴板交付标为实机通过。实际云端上传、引用生成、注册的 Mini 工具下载已通过；确认窗口已渲染，App 内附 helper 与验收版本一致。此处保留 GUI 操作验证缺口。
+- 未调用外部模型，未在 Mini 的既有聊天里发送测试消息；该聊天是否即时加载新 MCP 尚未验证。可重新加载工具或在 Mini 新开聊天使用。
+
+### 使用方式
+
+1. Air 点击 TriCap 菜单 **Copy File Link via OneDrive…**，选择已保存的单文件并确认上传。
+2. 将得到的一行 JSON 粘贴到 Mini 的 Codex 聊天，同时明确提出“读取这个文件引用”。读取工具核验后返回本地路径，AI 再按任务读取该文件。
+3. 快照链接持续指向本次保存的内容；源文件修改后重新生成引用。同内容、同文件名复用已有云端对象。日后真实文件上传下载按用户当次任务及用量授权执行，本轮测试额度不作为持续云端操作授权。
+
+## 验证证据索引
+
+- `build/onedrive-live/acceptance.json`：脱敏汇总、请求和有效载荷统计。
+- `build/onedrive-live/rclone-download.json`：官方来源、ZIP 大小、两种 SHA-256 与下载上限。
+- `build/onedrive-live/fixture.json`、`reference.json`、`upload-audit.json`：自建文件、私有引用和上传审计。
+- `build/onedrive-live/mini-authorization.json`、`mini-mcp-read-after-fix.json`：账号匹配、只读范围和实际下载核验结果。
+- `build/onedrive-python-final.log`、`build/onedrive-build-final.log`：本轮回归与打包结果；此前 Swift 完整测试日志保留在 `build/onedrive-*.log`。
 
 ## 官方依据
 
@@ -68,8 +101,8 @@ MCP 计划注册名为 `tricap-onedrive`；只有用户明确要求读取所贴�
 
 ## 收尾卡片
 
-- 完成：文件引用、独立上传入口和只读 Mini MCP 的本地实现；未宣称云端链路通过。
-- 文件：以上源码、测试与本文；配置和令牌位于应用支持目录，不能提交。
-- 验证：见当前状态与构建日志，联网验收另行追加真实结果。
-- 下一步：确认更新后的资源与授权范围，分别登录，测试一个自建文件，再验证 Mini 实际读取入口。
-- 不要误碰：原项目目录、原有窗口层级改动、其他 OneDrive 资料、既有 Mini MCP、其他并行任务配置。
+- 完成：专用引用区、两机授权、测试文件上传／引用、Mini 注册工具下载和 SHA-256 验收；项目原目录保持原位。
+- 文件：helper、域名／授权回归测试、App 内附 helper、本文和 README；令牌及本机私有证据不提交。
+- 验证：云端 65,536 B 同内容、Graph 12／40；Python 21、Swift 600、App 重新打包和严格验签。
+- 下一步：日常从 Air 菜单生成引用，Mini 重新加载工具或新开聊天读取；原生菜单与剪贴板全流程保留人工验收缺口。
+- 不要误碰：原项目目录、原有三处窗口层级改动、其他 OneDrive 资料、既有 Mini MCP、两机授权配置和保留的测试云端对象。

@@ -237,6 +237,8 @@ Mini 的只读 MCP 工具 `read_reference` 下载当前明确引用的文件，�
 两机都无需把整个项目搬入云盘；Mini 无需安装 OneDrive 同步客户端。
 
 这是显式选择、确认后联网的独立入口；普通 ⌘⌘ 的行为沿用窗口／网页引用。
+2026-11-24 已用 64 KiB 自建文件完成 Air 上传、私有链接生成和 Mini 注册工具读取，SHA-256 一致。
+在 Mini 重新加载工具或新开 Codex 聊天，将引用 JSON 粘贴并明确要求读取即可。
 接入与验收状态见 [OneDrive 文件引用记录](docs/onedrive-file-reference-2026-11-24.md)。
 
 ### Pinning

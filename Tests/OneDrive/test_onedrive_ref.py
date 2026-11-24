@@ -117,6 +117,20 @@ class OneDriveTests(unittest.TestCase):
         # The storage request has no Graph bearer header.
         self.assertIsInstance(network.call_args.args[0], str)
 
+    def test_personal_content_host_is_allowed_exactly_and_still_verifies_bytes(self):
+        url = "https://my.microsoftpersonalcontent.com/personal/test/download?tempauth=example"
+        self.assertTrue(od.storage_url_allowed(url))
+        for bad in [url.replace("https:", "http:"), url.replace(".com/", ".com.evil.example/"),
+                    url.replace("my.microsoft", "other.microsoft"), url.replace("https://", "https://user:pass@")]:
+            self.assertFalse(od.storage_url_allowed(bad))
+        graph = GraphStub(self.item)
+        request = graph.request
+        graph.request = lambda path: {"download": url} if path.endswith("/content") else request(path)
+        with patch.object(od, "open_storage", return_value=io.BytesIO(self.payload)) as network:
+            result = od.download_reference(self.reference(), self.home / "personal-mini", self.config, graph)
+        self.assertEqual(result.read_bytes(), self.payload)
+        network.assert_called_once_with(url)
+
     def test_modified_or_extra_bytes_are_not_delivered(self):
         ref = self.reference()
         for data in [b"X" * len(self.payload), self.payload + b"extra", b"short"]:
@@ -159,6 +173,22 @@ class OneDriveTests(unittest.TestCase):
             name = od.safe_name(original)
             self.assertEqual(Path(name).suffix, Path(original).suffix)
             self.assertLessEqual(len(name.encode("utf-16-le")), 280)
+
+    def test_rclone_authorization_accepts_json_and_encoded_config_without_printing_tokens(self):
+        token = {"access_token": "fake-access", "refresh_token": "fake-refresh", "expiry": "2030-01-01T00:00:00Z"}
+        encoded = od.base64.urlsafe_b64encode(json.dumps({"token": json.dumps(token)}).encode()).decode().rstrip("=")
+        for payload in [json.dumps(token), encoded]:
+            raw = "Paste the following into your remote machine --->\n" + payload + "\n<---End paste\n"
+            self.assertEqual(od.authorization_token(raw), token)
+        with self.assertRaises(od.RefError):
+            od.authorization_token("incomplete authorization")
+
+    def test_custom_scopes_do_not_enable_legacy_scope_override(self):
+        for role, scopes in [("sender", "Files.ReadWrite offline_access"), ("reader", "Files.Read offline_access")]:
+            settings = od.authorization_options(role)
+            self.assertEqual(settings["access_scopes"], scopes)
+            self.assertEqual(settings["disable_site_permission"], "false")
+            self.assertNotIn(".All", settings["access_scopes"])
 
     def test_storage_redirect_cannot_downgrade_or_forward_graph_bearer(self):
         handler = od.StorageRedirect()

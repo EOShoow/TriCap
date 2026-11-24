@@ -127,7 +127,8 @@ def storage_url_allowed(url):
     host = (parsed.hostname or "").lower()
     return parsed.scheme == "https" and not parsed.username and not parsed.password and (
         host.endswith(".1drv.com") or host.endswith(".sharepoint.com") or
-        host == "storage.live.com" or host.endswith(".storage.live.com"))
+        host == "storage.live.com" or host.endswith(".storage.live.com") or
+        host == "my.microsoftpersonalcontent.com")
 
 
 class StorageRedirect(urllib.request.HTTPRedirectHandler):
@@ -313,38 +314,56 @@ def download_reference(ref, home, config, graph):
             os.unlink(temp)
 
 
+def authorization_token(raw):
+    """rclone returns raw JSON without options, an encoded config map with options."""
+    match = re.search(r"--->\s*\n(.*?)\n<---End paste", raw, re.DOTALL)
+    if not match:
+        raise RefError("未收到完整的微软授权结果。")
+    payload = match.group(1).strip()
+    try:
+        value = json.loads(payload)
+    except ValueError:
+        try:
+            value = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        except (ValueError, UnicodeDecodeError):
+            raise RefError("无法解析微软授权结果。") from None
+    if isinstance(value, dict) and "token" in value:
+        value = json.loads(value["token"]) if isinstance(value["token"], str) else value["token"]
+    if not isinstance(value, dict) or not all(value.get(key) for key in ("access_token", "refresh_token", "expiry")):
+        raise RefError("未取得可续期的微软授权。")
+    return value
+
+
+def authorization_options(role):
+    scopes = "Files.ReadWrite offline_access" if role == "sender" else "Files.Read offline_access"
+    # In rclone 1.76, true replaces custom scopes with a broad default list. A custom
+    # list already excludes Sites.Read.All, so keep this legacy compatibility switch off.
+    return {"access_scopes": scopes, "disable_site_permission": "false"}
+
+
 def authorize(home, config):
     binary = config["rclone"]
     if not Path(binary).is_file():
         raise RefError("未找到 rclone，请先安装并设置其路径。")
-    scopes = "Files.ReadWrite offline_access" if config.get("role") == "sender" else "Files.Read offline_access"
-    options = base64.urlsafe_b64encode(json.dumps({
-        "access_scopes": scopes, "disable_site_permission": "true"
-    }).encode()).decode().rstrip("=")
+    settings = authorization_options(config.get("role"))
+    scopes = settings["access_scopes"]
+    options = base64.urlsafe_b64encode(json.dumps(settings).encode()).decode().rstrip("=")
     process = subprocess.Popen([binary, "authorize", "onedrive", options, "--auth-no-open-browser"],
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     lines = []
     try:
         for line in process.stdout:
-            match = re.search(r"http://(?:127\.0\.0\.1|localhost):53682/\S+", line)
+            match = re.search(r'http://(?:127\.0\.0\.1|localhost):53682/auth\?[^\s"<>]+', line)
             if match:
-                output({"authorizationUrl": match.group(0), "message": "请在浏览器完成微软登录和只读授权。"})
+                description = "读取和写入" if config.get("role") == "sender" else "只读"
+                output({"authorizationUrl": match.group(0), "message": "请在浏览器完成微软登录，并允许文件" + description + "。"})
             lines.append(line)
         if process.wait() != 0:
             raise RefError("微软授权未完成。")
-        token = None
-        raw = "".join(lines)
-        for match in re.finditer(r'\{\s*"access_token"', raw):
-            try:
-                token, _ = json.JSONDecoder().raw_decode(raw[match.start():])
-                break
-            except ValueError:
-                pass
-        if not token or not token.get("refresh_token"):
-            raise RefError("未取得可续期的只读授权。")
+        token = authorization_token("".join(lines))
         parser = configparser.ConfigParser(interpolation=None)
         parser[REMOTE] = {"type": "onedrive", "token": json.dumps(token),
-                          "access_scopes": scopes, "disable_site_permission": "true"}
+                          "access_scopes": scopes, "disable_site_permission": "false"}
         import io
         buffer = io.StringIO()
         parser.write(buffer)
@@ -360,7 +379,7 @@ def authorize(home, config):
         private_write(home / "rclone.conf", buffer.getvalue())
         config["driveId"] = drive["id"]
         private_write(home / "config.json", json.dumps(config, ensure_ascii=False, indent=2))
-        output({"authorized": True, "scope": scopes, "role": config.get("role", "reader")})
+        output({"authorized": True, "scope": scopes, "role": config.get("role", "reader"), "cloudRequests": graph.calls})
     finally:
         if process.poll() is None:
             process.terminate()

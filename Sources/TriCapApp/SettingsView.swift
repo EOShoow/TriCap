@@ -214,7 +214,7 @@ struct SettingsView: View {
                     }
                 }
             }
-            Text("Copies the front window's app, title and window ID. Press ⌘ twice in other windows within a minute to add them, one line each. Paste into Claude and add your request; Claude needs computer-use tools to open the window. “Copy Front Window for Claude” in the menu does the same without the permission. TriCap only notices that ⌘ was pressed twice — it never reads what you type.")
+            Text("Copies the front window's identity and source computer. Chrome, Edge, Brave and Safari also include the page URL with Automation access. Add other windows within a minute, one line each. Paste into Claude or Codex and add your request. Another computer opens the URL with its own login and page access. The menu command works without Input Monitoring. TriCap never reads what you type.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

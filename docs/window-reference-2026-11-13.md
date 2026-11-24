@@ -31,6 +31,36 @@ TriCap 直接把**最前窗口**的身份复制为一行 JSON，前后不加任�
 
 旧版本保存的 `windowReferenceHotKey` 设置会被忽略，不影响其他设置读取。
 
+## 2026-11-24 跨机器引用升级（v0.1.1）
+
+- 每条引用增加 `sourceHost`，使用来源电脑的 hostname。窗口编号和 PID 仍只用于该电脑。
+- 引用 Chrome、Edge、Brave 或 Safari 时，读取最前浏览器窗口的当前标签页 URL；
+  仅在清理后的标题和窗口位置、尺寸都与所选窗口一致时，添加 `url`。脚本窗口 ID 不当作 CGWindowID。
+- 脚本只读取最前窗口的当前标签，读取前后复核标题与位置，设 2 秒浏览器事件超时；
+  不激活浏览器、不切换标签、不执行页面 JavaScript、不模拟按键、不借用用户剪贴板。
+- 首次引用浏览器由系统询问「自动化」访问。拒绝、超时、非支持应用或窗口不匹配时，仍复制原有窗口信息；
+  拒绝自动化时提示用户可在系统设置中开启。TriCap 不代替用户允许系统权限。
+- 仅传 HTTP/HTTPS URL，保留查询参数、锚点和原始地址；浏览器内部页、本地文件、loopback URL、
+  带用户名密码的 URL 不附加。不会修改 localhost 为推测的远程地址，不验证 Mini 的网络可达性。
+- Mini 依据 URL 打开文档仍需要自己的登录和访问权限；来源窗口 ID 不用于 Mini，浏览器会话不会迁移。
+- 原有多窗口批量复制规则保持；同一窗口切换标签后再次复制，会刷新该行的标题和 URL。
+
+实现：`Sources/TriCapKit/BrowserPageReference.swift`、`Sources/CaptureCore/BrowserWindowURL.swift`；
+测试：`Tests/TriCapTests/BrowserPageReferenceTests.swift`。
+
+### 本机验收与交接
+
+- `./scripts/test.sh`：597 项测试、82 个测试集通过；其中窗口引用相关 29 项、4 个测试集通过。
+- `./scripts/build-app.sh debug`：v0.1.1（build 2）打包、签名及动态依赖检查通过；
+  `codesign --verify --deep --strict` 通过。运行入口仍为 `build/debug/TriCap.app`，已替换旧进程并重开。
+- 设置页实际渲染至 `build/upgrade-2026-11-24/ui/01-settings-general.png`，新增说明在卡片内完整显示。
+  测试和构建日志为 `build/browser-reference-{tests,full-tests,build}.log`；以上均位于忽略的本机构建目录。
+- 待用户实测：在目标 Chrome 页面双击 ⌘ 或用菜单复制，按需手动处理系统权限，再回贴 JSON 核对 `url`、
+  `sourceHost`。电脑工具返回 `keyPressIncludedNoNonModifierKeys`，无法代按单独的 ⌘⌘；
+  本轮未声称已完成真实浏览器 URL 复制或 Mini 打开文档的验证。
+- 旧版包备份为 `build/upgrade-2026-11-24/previous/TriCap.app`。原有窗口层级修复的三个未提交文件保留，
+  本次新功能单独提交；不自动改系统权限、不提交远端、不关闭用户原有 Chrome 标签。
+
 ## 行为与边界
 
 - 只粘贴 JSON、不写要求时，Claude 需要自己判断该做什么。实测中曾出现 Claude 猜成「读取内容」的情况，

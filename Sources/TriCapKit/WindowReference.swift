@@ -1,10 +1,10 @@
 import CoreGraphics
 import Foundation
 
-/// What Claude needs to find the window the user means: the app and the window's identity.
+/// Identifies a window on its source computer, with a browser URL for another computer to open.
 ///
-/// No screenshot and no coordinates. Claude's computer-use tools list and read the live window
-/// themselves, and their `window_id` is this same macOS CGWindowID.
+/// Window IDs and PIDs are local to the source host. A URL identifies the page across hosts;
+/// it does not transfer the browser's login, permissions, or current UI state.
 public struct WindowReference: Equatable, Sendable {
     public let applicationName: String?
     public let bundleIdentifier: String
@@ -12,8 +12,10 @@ public struct WindowReference: Equatable, Sendable {
     /// The macOS CGWindowID.
     public let windowID: UInt32
     public let windowTitle: String?
+    public let sourceHost: String?
+    public let url: String?
 
-    public init?(window: WindowCandidate) {
+    public init?(window: WindowCandidate, sourceHost: String? = nil, url: String? = nil) {
         guard let bundle = window.bundleIdentifier, !bundle.isEmpty,
               let pid = window.processID, pid > 0, window.id != 0 else { return nil }
         applicationName = Self.visibleText(window.applicationName)
@@ -21,6 +23,8 @@ public struct WindowReference: Equatable, Sendable {
         processID = pid
         windowID = window.id
         windowTitle = Self.visibleText(window.title)
+        self.sourceHost = Self.visibleText(sourceHost)
+        self.url = BrowserPageReference.webURL(url)
     }
 
     /// Drops invisible format characters (Unicode category Cf: zero-width spaces and joiners,
@@ -75,12 +79,14 @@ public struct WindowReference: Equatable, Sendable {
             let pid: Int32
             let windowId: UInt32
             let title: String?
+            let sourceHost: String?
+            let url: String?
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let data = try encoder.encode(Payload(
             app: applicationName, bundleId: bundleIdentifier, pid: processID,
-            windowId: windowID, title: windowTitle
+            windowId: windowID, title: windowTitle, sourceHost: sourceHost, url: url
         ))
         return String(decoding: data, as: UTF8.self).replacingOccurrences(of: "`", with: "\\u0060")
     }

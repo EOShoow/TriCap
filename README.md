@@ -164,8 +164,10 @@ TriCap needs **Screen & System Audio Recording**. macOS asks once, the first tim
 - **Input Monitoring** is optional and only for the ⌘⌘ window reference: a bare modifier cannot be
   a Carbon hot key. TriCap asks only when you click **Turn On ⌘⌘ Shortcut…**; the listen-only tap
   sees that ⌘ was pressed twice, never which keys you type. Without it the menu command still works.
-- No other permission is requested. TriCap never records audio and has no microphone, camera,
-  location or network entitlement.
+- **Automation** is optional for including a browser page URL in a window reference. macOS asks
+  when you first reference a supported browser. Declining keeps the window-reference feature
+  working, with no URL; allow TriCap under *Privacy & Security → Automation* to add URLs later.
+- TriCap never records audio and has no microphone, camera, location or network entitlement.
 
 **Ad-hoc signing caveat.** `build-app.sh` signs the bundle ad-hoc by default, so its TCC identity
 is the code-directory hash, which changes on every rebuild — macOS then treats each build as a
@@ -195,14 +197,15 @@ identity to avoid that. This repository does not sign, notarize or publish.
    and the **Frame** handle to scrub.
 6. **Save**. The file lands in your save folder and the reference goes to the clipboard.
 
-### 引用窗口给 Claude / Cowork
+### 引用窗口给 Claude / Cowork / Codex
 
 在目标窗口里**连按两下 `⌘`**（或同时按住左右两个 `⌘`），TriCap 直接把最前窗口的
-应用名、Bundle ID、PID、窗口标题和窗口 ID 复制为一行 JSON，不需要点选，也不带任何说明文字。
-到 Claude 里粘贴，再写上要做的事即可，例如：
+应用名、Bundle ID、PID、窗口标题、窗口 ID 和来源机器 `sourceHost` 复制为一行 JSON。
+引用 Chrome、Edge、Brave 或 Safari 时，还会读取该窗口当前标签页的网址并附加 `url`。
+不需要点选，也不带任何说明文字。到 Claude 或 Codex 里粘贴，再写上要做的事即可，例如：
 
 ```text
-{"app":"微信","bundleId":"com.tencent.xinWeChat","pid":20240,"title":"微信","windowId":119145} 读取当前聊天
+{"app":"Google Chrome","bundleId":"com.google.Chrome","pid":20240,"sourceHost":"Air.local","title":"项目文档 - 飞书云文档","url":"https://example.feishu.cn/docx/Example","windowId":119145} 读取这份文档
 ```
 
 要引用多个窗口，就在每个窗口里依次连按两下 `⌘`：一分钟内、且期间没复制别的内容时，
@@ -213,8 +216,13 @@ identity to avoid that. This repository does not sign, notarize or publish.
 Settings → General → Window reference for Claude → **Turn On…**。
 未授权时，菜单 **Copy Front Window for Claude** 做同样的事。
 
-此操作只复制本地定位信息；Claude 能否访问目标窗口，取决于其电脑使用功能和应用访问许可。
-TriCap 不会自动向 Claude 发送消息，也不会为此保存截图或调用外部模型。
+浏览器网址需要一次性允许 TriCap 的「自动化」访问；拒绝授权、读取超时、窗口标题或位置不匹配时，
+仍复制窗口信息，只省略 `url`。仅附加 HTTP/HTTPS 网页地址，不附加浏览器内部页面、本地文件、
+loopback 地址或带账号密码的 URL；保留文档参数和定位锚点。
+
+`pid`、`windowId` 只适用于 `sourceHost` 对应的电脑。Mini 上的 AI 可根据 `url` 打开同一页面，
+仍需 Mini 自己的网络连接、登录状态和文档权限；不会继承 Air 的浏览器会话或未保存界面状态。
+TriCap 不验证网络可达性，不会自动发送消息、保存截图、调用外部模型或访问网络。
 
 ### Pinning
 

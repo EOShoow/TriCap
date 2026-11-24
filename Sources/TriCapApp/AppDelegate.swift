@@ -8,7 +8,7 @@ import TriCapKit
 
 /// Version strings surfaced in the UI and the about pane.
 public enum TriCapVersion {
-    public static let app = "0.1.0"
+    public static let app = "0.1.1"
     public static var libwebpVersion: String { WebPCodec.versionString }
 }
 
@@ -884,20 +884,28 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             let windows = await WindowSurvey.currentWindows()
             guard let window = WindowReference.frontWindow(
                 in: windows, frontmostProcessID: frontPID, ownBundleIdentifier: Bundle.main.bundleIdentifier
-            ), let reference = WindowReference(window: window) else {
+            ) else {
                 toast.showNotice("No window in front. Click a window, then press ⌘ twice.", systemImage: "macwindow", isWarning: true)
                 return
             }
+            let page = BrowserWindowURL.read(for: window)
+            guard let reference = WindowReference(
+                window: window, sourceHost: ProcessInfo.processInfo.hostName, url: page.url
+            ) else { return }
             let pasteboard = NSPasteboard.general
             let outcome = referenceBatch.add(reference, at: Date(), changeCount: pasteboard.changeCount)
             pasteboard.clearContents()
             if let text = try? referenceBatch.text(), pasteboard.setString(text, forType: .string) {
                 referenceBatch.didWrite(changeCount: pasteboard.changeCount)
                 let count = referenceBatch.references.count
-                let message = switch outcome {
-                case .started: "Copied “\(reference.displayName)” — paste in Claude."
+                let detail = reference.url == nil ? "" : " with page URL"
+                var message = switch outcome {
+                case .started: "Copied “\(reference.displayName)”\(detail) — paste in Claude or Codex."
                 case .appended: "Added “\(reference.displayName)” — \(count) windows copied, paste in Claude."
                 case .alreadyIncluded: "“\(reference.displayName)” is already copied — \(count) windows, paste in Claude."
+                }
+                if page.permissionDenied {
+                    message += " Allow TriCap in Privacy & Security → Automation to include browser URLs."
                 }
                 toast.showNotice(message, systemImage: "link", isWarning: false)
             } else {

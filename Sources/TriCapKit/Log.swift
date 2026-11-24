@@ -1,8 +1,8 @@
 import Foundation
 import os
 
-/// TriCap logs to the unified log only. There is no network code anywhere in this package,
-/// no analytics, and no crash reporter — see README "Privacy". `os.Logger` output stays on
+/// TriCap logs to the unified log only. Capture has no network path; the optional OneDrive
+/// helper has separate explicit authorization. No analytics or crash reporter. Log output stays on
 /// the machine and is readable with `log stream --predicate 'subsystem == "app.tricap"'`.
 public enum TriCapLog {
     public static let subsystem = "app.tricap"

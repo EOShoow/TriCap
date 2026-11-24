@@ -43,6 +43,16 @@ enum UISnapshotRenderer {
 
         let store = SettingsStore(defaults: snapshotDefaults())
 
+        let oneDriveAlert = OneDriveFileLink.uploadConfirmation(for: URL(fileURLWithPath: "/Example/项目资料.pdf"))
+        oneDriveAlert.layout()
+        if let content = oneDriveAlert.window.contentView {
+            oneDriveAlert.window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+            content.wantsLayer = true
+            settle(content)
+            snapshotWindows.append(oneDriveAlert.window)
+            try write(content, to: directory.appendingPathComponent("23-onedrive-upload-confirmation.png"))
+        }
+
         // Login-item state is injected, not read from the real SMAppService: this process is a
         // bare SwiftPM binary whose live status would be .notFound and vary by machine.
         try write(

@@ -24,9 +24,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.1</string>
+	<string>0.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>2</string>
+	<string>3</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<!-- Menu-bar only: no Dock icon, no default main window. -->
@@ -47,7 +47,8 @@
 	  prompt text is supplied by the system. TriCap requests it through
 	  CGRequestScreenCaptureAccess() and reads it back with CGPreflightScreenCaptureAccess().
 	  No microphone, camera, location, contacts or network entitlement is requested — TriCap
-	  never records audio and never talks to the network.
+	  never records audio. The optional OneDrive helper accesses Microsoft only after explicit
+	  file selection, confirmation and account authorization; capture has no network path.
 	-->
 </dict>
 </plist>

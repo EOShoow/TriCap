@@ -8,7 +8,7 @@ import TriCapKit
 
 /// Version strings surfaced in the UI and the about pane.
 public enum TriCapVersion {
-    public static let app = "0.1.1"
+    public static let app = "0.2.0"
     public static var libwebpVersion: String { WebPCodec.versionString }
 }
 
@@ -45,6 +45,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Consecutive ⌘⌘ presses within a minute add windows to one clipboard, one JSON line each.
     private var referenceBatch = WindowReferenceBatch()
+    private var creatingOneDriveLink = false
 
     /// The single gate every capture entry point goes through. It stays occupied for the whole
     /// pipeline — selection, countdown, recording, teardown and the editor hand-off — so a second
@@ -199,6 +200,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         reference.target = self
         reference.image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
         menu.addItem(reference)
+
+        let fileLink = NSMenuItem(
+            title: "Copy File Link via OneDrive…", action: #selector(copyOneDriveFileLink), keyEquivalent: ""
+        )
+        fileLink.target = self
+        fileLink.isEnabled = !creatingOneDriveLink
+        menu.addItem(fileLink)
 
         if !DoubleCommandMonitor.shared.isRunning {
             let enable = NSMenuItem(
@@ -870,6 +878,45 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Window reference for Claude
 
     @objc private func referenceFrontWindowFromMenu() { referenceFrontWindow() }
+
+    /// A separate, explicit upload action: ordinary ⌘⌘ remains a local window/web reference.
+    @objc private func copyOneDriveFileLink() {
+        guard !creatingOneDriveLink else { return }
+        let picker = NSOpenPanel()
+        picker.title = "Choose a saved file to reference through OneDrive"
+        picker.canChooseDirectories = false
+        picker.allowsMultipleSelection = false
+        NSApp.activate(ignoringOtherApps: true)
+        guard picker.runModal() == .OK, let file = picker.url else { return }
+        let confirmation = OneDriveFileLink.uploadConfirmation(for: file)
+        guard confirmation.runModal() == .alertFirstButtonReturn else { return }
+        creatingOneDriveLink = true
+        refreshMenu()
+        let changeCount = NSPasteboard.general.changeCount
+        toast.showNotice("Preparing the OneDrive file link…", systemImage: "icloud.and.arrow.up", isWarning: false)
+        Task { @MainActor in
+            defer { creatingOneDriveLink = false; refreshMenu() }
+            do {
+                let reference = try await OneDriveFileLink.create(for: file)
+                if NSPasteboard.general.changeCount != changeCount {
+                    let ready = NSAlert()
+                    ready.messageText = "OneDrive file link is ready"
+                    ready.informativeText = "You copied something else while the file was uploading. Copy this file reference now?"
+                    ready.addButton(withTitle: "Copy Reference")
+                    ready.addButton(withTitle: "Later")
+                    NSApp.activate(ignoringOtherApps: true)
+                    guard ready.runModal() == .alertFirstButtonReturn else { return }
+                }
+                let text = try reference.json()
+                let board = NSPasteboard.general
+                board.clearContents()
+                guard board.setString(text, forType: .string) else { throw OneDriveFileLink.Failure.unavailable }
+                toast.showNotice("Copied the OneDrive reference for “\(reference.name)”. Paste into your Mini chat.", systemImage: "link", isWarning: false)
+            } catch {
+                presentAlert(title: "OneDrive file link not ready", message: error.localizedDescription)
+            }
+        }
+    }
 
     /// Command-Command: copy the front window's identity for Claude, with no picker and no click.
     private func referenceFrontWindow() {

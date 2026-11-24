@@ -12,7 +12,7 @@ rendered image in `build/ui-snapshots/`; `manual` = needs a human (listed in REV
 | G2 | Lightweight annotation UI after capture/recording | [EditorView.swift](Sources/TriCapApp/EditorView.swift), [AnnotationCanvasView.swift](Sources/TriCapApp/AnnotationCanvasView.swift) | snapshot 02, 03 |
 | G3 | Export PNG, JPEG, static WebP, animated WebP | [StillImageCodec.swift](Sources/ExportCore/StillImageCodec.swift), [WebPCodec.swift](Sources/ExportCore/WebPCodec.swift) | tests · selftest |
 | G4 | Save file and copy a Markdown/Obsidian-usable reference | [MarkdownReference.swift](Sources/ExportCore/MarkdownReference.swift), `AppDelegate.handleExport` | tests · selftest |
-| G5 | Entirely local: no upload, no telemetry | no network API anywhere; `TriCapLog` writes to the unified log only | `grep` audit in REVIEW_HANDOFF.md |
+| G5 | Capture remains local with no telemetry. Optional OneDrive uploads require explicit selection and confirmation, use the dedicated reference folder, and have a separately authorized read-only Mini reader | `scripts/onedrive-ref.py`, `scripts/onedrive-mcp.py`, `OneDriveFileLink.swift`; `TriCapLog` stays local | offline helper tests; live cloud acceptance recorded separately |
 
 ## MVP functionality
 

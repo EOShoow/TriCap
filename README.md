@@ -1,7 +1,8 @@
 # TriCap
 
 A native macOS menu-bar tool for region screenshots and short animated-WebP clips. Everything
-happens on your Mac: no network code, no telemetry, no cloud sync, no account.
+happens on your Mac by default. Optional OneDrive file references upload only a file you explicitly
+select and confirm; they require your Microsoft authorization. No telemetry or capture cloud sync.
 
 ---
 
@@ -222,7 +223,21 @@ loopback 地址或带账号密码的 URL；保留文档参数和定位锚点。
 
 `pid`、`windowId` 只适用于 `sourceHost` 对应的电脑。Mini 上的 AI 可根据 `url` 打开同一页面，
 仍需 Mini 自己的网络连接、登录状态和文档权限；不会继承 Air 的浏览器会话或未保存界面状态。
-TriCap 不验证网络可达性，不会自动发送消息、保存截图、调用外部模型或访问网络。
+窗口引用不会自动发送消息、保存截图或调用外部模型；网页引用不验证网络可达性。
+
+### OneDrive 文件链接（可选）
+
+菜单 **Copy File Link via OneDrive…** 选择一个已保存的文件，确认后仅上传该文件的快照至
+OneDrive 的 `TriCap-References` 目录，复制一行包含私有网页链接、对象 ID、版本和 SHA-256 的 JSON。
+原文件及项目目录保持原位。单文件上限 50 MiB；同内容、同文件名复用已有对象，已有对象冲突时保留云端对象。
+
+Air 发送端需要微软 `Files.ReadWrite` 委托授权；Mini 读取端只需 `Files.Read`。凭据保存在各机
+`~/Library/Application Support/TriCap/OneDrive/` 私有目录，不进入剪贴板或仓库。
+Mini 的只读 MCP 工具 `read_reference` 下载当前明确引用的文件，核对版本、大小及 SHA-256 后返回本地路径。
+两机都无需把整个项目搬入云盘；Mini 无需安装 OneDrive 同步客户端。
+
+这是显式选择、确认后联网的独立入口；普通 ⌘⌘ 的行为沿用窗口／网页引用。
+接入与验收状态见 [OneDrive 文件引用记录](docs/onedrive-file-reference-2026-11-24.md)。
 
 ### Pinning
 
@@ -358,16 +373,18 @@ menu-bar item is unrelated: it stays a monochrome SF Symbol template so it tints
 ## What TriCap is — and is not
 
 TriCap is a **notes-first capture tool**: select a region, record a few seconds, get an animated
-WebP and a Markdown/Obsidian reference on the clipboard, pin an image above your work — with zero
-network access, ever. Those four things are the product.
+WebP and a Markdown/Obsidian reference on the clipboard, pin an image above your work.
+These capture features work locally. Optional OneDrive file references use a separate, explicitly
+confirmed upload action and separately authorized Mini reader.
 
 It is **not** a general-purpose screenshot suite and does not compete with one. Snipaste, CleanShot
 and friends have spent a decade on element detection, pixel nudging, capture history, colour
 pickers, HTML pins and twelve annotation tools — if you need those, use them (they're good; run
 both). Chasing that feature set would produce a worse copy of someone else's product and dilute
 the one promise the incumbents structurally can't match: **nothing in this codebase talks to the
-network — no update checks, no telemetry, no activation.** That stays true permanently; a grep for
-URLSession/Network across the source is part of every review round.
+network for capture — no update checks, no telemetry, no activation.** The only optional cloud
+path is the OneDrive file-reference helper; its upload scope, credential handling and read-only
+receiver are reviewed separately.
 
 ## Not implemented (deliberately)
 

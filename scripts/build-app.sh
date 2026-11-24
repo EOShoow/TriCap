@@ -57,6 +57,7 @@ mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 
 cp "$EXECUTABLE" "$CONTENTS/MacOS/TriCap"
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
+cp "$ROOT/scripts/onedrive-ref.py" "$CONTENTS/Resources/onedrive-ref.py"
 cp "$ROOT/Sources/CWebP/COPYING" "$CONTENTS/Resources/libwebp-COPYING.txt"
 cp "$ROOT/Sources/CWebP/PATENTS" "$CONTENTS/Resources/libwebp-PATENTS.txt"
 printf 'APPL????' > "$CONTENTS/PkgInfo"

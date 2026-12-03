@@ -1,6 +1,6 @@
 # TriCap 应用对象引用
 
-在目标窗口连按两下 `⌘`，等「Copied」提示后粘贴引用。也可点菜单 **Copy Front Window for Claude**。引用通过 `CGWindowListCopyWindowInfo` 读取窗口元数据，包含 `sourceHost`、进程 PID 与 `windowId`。有可确认的对象时会附加 `object`。
+在目标窗口连按两下 `⌘`，等「Copied」提示后粘贴引用。也可点菜单 **Copy Front Window for Claude**。每条精简引用用一对花括号围住，提示词可直接写在右花括号后的新行。网页用一条 Markdown 标题链接，下一行写出 Agent 需要的窗口 ID、PID、App 标识和来源 Mac。群聊 ID、文件和远端会话等可确认的对象信息附在对应引用中。菜单 **Copy Front Window as JSON** 适合需要完整原始字段的流程。
 
 | App | 引用内容 |
 |---|---|
@@ -12,9 +12,9 @@
 | VS Code 兼容编辑器 | 安装 [TriCap Editor Context](../integrations/editor-context) 后附加当前本地文件、工作区及选区行号。Antigravity 独立桌面 App 使用辅助功能。 |
 | Monitor VNC | 当前连接的主机、VNC/RDP 类型。Monitor VNC 1.12 可追加确认为同一会话的远端窗口 ID、应用名和标题。 |
 
-已复制飞书的原生消息链接、群 ID 或 Codex 聊天链接时，可用 **Reference Copied Feishu or Codex Link** 转成单条 JSON。飞书链接只有分享 token 时适合作跳转引用。联网按群名查找由 `lark-cli` 以当前用户执行，需要 `im:chat:read`。
+已复制飞书的原生消息链接、群 ID 或 Codex 聊天链接时，可用 **Reference Copied Feishu or Codex Link** 转成简洁引用。飞书链接只有分享 token 时适合作跳转引用。联网按群名查找由 `lark-cli` 以当前用户执行，需要 `im:chat:read`。
 
-双击快捷键使用 macOS「输入监控」，菜单可以直接引用。访达与浏览器可以单独授予「自动化」。App 公开的附加字段由「辅助功能」读取，入口在 **Settings → General → Open Accessibility Settings…**。多个窗口的引用在一分钟内按行追加，同一个窗口刷新原条目。
+双击快捷键使用 macOS「输入监控」，菜单可以直接引用。访达与浏览器可以单独授予「自动化」。App 公开的附加字段由「辅助功能」读取，入口在 **Settings → General → Open Accessibility Settings…**。多个窗口的引用在一分钟内按段追加，同一个窗口刷新原条目。
 
 ## 远程窗口
 

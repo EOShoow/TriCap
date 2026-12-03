@@ -76,8 +76,7 @@ public struct WindowReference: Equatable, Sendable {
         return "\(title) — \(app)"
     }
 
-    /// What goes on the clipboard: one line of JSON and nothing else, so the user pastes it next to
-    /// their own request. Window titles are untrusted data: JSON escaping keeps quotes and newlines
+    /// The full machine-readable reference. Window titles are untrusted data: JSON escaping keeps quotes and newlines
     /// inside the string, and backticks are escaped so a title cannot open a Markdown code block.
     public func json() throws -> String {
         struct Payload: Encodable {

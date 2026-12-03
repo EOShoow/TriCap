@@ -214,7 +214,7 @@ struct SettingsView: View {
                     }
                 }
             }
-            Text("Copies window details without a screenshot. Automation adds browser URLs and Finder paths. Accessibility can add titles, links, and selections exposed by supported apps. Paste the reference into Claude or Codex with your request.")
+            Text("Copies a short, readable reference without a screenshot. Automation can add browser URLs and Finder paths. For full window details, use Copy Front Window as JSON from the menu.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Open Accessibility Settings…") {

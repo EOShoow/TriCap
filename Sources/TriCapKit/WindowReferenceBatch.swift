@@ -1,7 +1,6 @@
 import Foundation
 
-/// Lets several ⌘⌘ presses build one clipboard of window references, one JSON line per window,
-/// so the user can reference a few windows and paste them into Claude at once.
+/// Lets several ⌘⌘ presses build one clipboard of window references in the user's copy order.
 ///
 /// A press continues the current batch only while that batch is still what the clipboard holds
 /// (nobody copied anything since) and the previous press was recent. macOS cannot say whether the
@@ -45,7 +44,7 @@ public struct WindowReferenceBatch: Sendable {
         return .appended
     }
 
-    /// Record the clipboard's change count right after TriCap wrote ``text()`` to it.
+    /// Record the clipboard's change count right after TriCap wrote the batch.
     public mutating func didWrite(changeCount: Int) {
         writtenChangeCount = changeCount
     }
@@ -53,5 +52,9 @@ public struct WindowReferenceBatch: Sendable {
     /// One JSON object per line, in the order the windows were referenced.
     public func text() throws -> String {
         try references.map { try $0.json() }.joined(separator: "\n")
+    }
+
+    public func markdown() -> String {
+        WindowReferenceMarkdown.clipboardText(for: references.map(WindowReferenceMarkdown.window))
     }
 }

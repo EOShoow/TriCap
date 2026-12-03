@@ -203,6 +203,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         reference.image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
         menu.addItem(reference)
 
+        let jsonReference = NSMenuItem(title: "Copy Front Window as JSON",
+                                       action: #selector(referenceFrontWindowAsJSON), keyEquivalent: "")
+        jsonReference.target = self
+        menu.addItem(jsonReference)
+
         let appLink = NSMenuItem(title: "Reference Copied Feishu or Codex Link",
                                  action: #selector(referenceCopiedAppLink), keyEquivalent: "")
         appLink.target = self
@@ -886,14 +891,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func referenceFrontWindowFromMenu() { referenceFrontWindow() }
 
+    @objc private func referenceFrontWindowAsJSON() { referenceFrontWindow(asJSON: true) }
+
     @objc private func referenceCopiedAppLink() {
         let pasteboard = NSPasteboard.general
-        guard let reference = WindowObjectRules.appLink(pasteboard.string(forType: .string)),
-              let text = try? reference.json() else {
+        guard let reference = WindowObjectRules.appLink(pasteboard.string(forType: .string)) else {
             toast.showNotice("Copy a Feishu message link, ID, or Codex chat link first.", systemImage: "link", isWarning: true)
             return
         }
         pasteboard.clearContents()
+        let text = WindowReferenceMarkdown.clipboardText(for: [WindowReferenceMarkdown.object(reference)])
         if pasteboard.setString(text, forType: .string) {
             toast.showNotice("Copied the app link reference. Paste it into Claude or Codex.", systemImage: "link", isWarning: false)
         }
@@ -939,7 +946,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Command-Command copies window metadata and the supported object's reference.
-    private func referenceFrontWindow() {
+    private func referenceFrontWindow(asJSON: Bool = false) {
         // Read the front app before anything can activate TriCap. Opening TriCap's own menu does
         // not, so the menu command sees the same front app as the gesture.
         let front = NSWorkspace.shared.frontmostApplication
@@ -961,11 +968,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let reference = WindowReference(
                 window: snapshot.window, sourceHost: ProcessInfo.processInfo.hostName, url: snapshot.url, object: object
             ) else { return }
-            let outcome = referenceBatch.add(reference, at: Date(), changeCount: pasteboard.changeCount)
-            guard let text = try? referenceBatch.text() else { return }
+            let outcome: WindowReferenceBatch.Outcome
+            let text: String
+            if asJSON {
+                guard let json = try? reference.json() else { return }
+                outcome = .started
+                text = json
+            } else {
+                outcome = referenceBatch.add(reference, at: Date(), changeCount: pasteboard.changeCount)
+                text = referenceBatch.markdown()
+            }
             pasteboard.clearContents()
             if pasteboard.setString(text, forType: .string) {
-                referenceBatch.didWrite(changeCount: pasteboard.changeCount)
+                if !asJSON { referenceBatch.didWrite(changeCount: pasteboard.changeCount) }
                 lastReferenceClipboardCount = pasteboard.changeCount
                 let count = referenceBatch.references.count
                 let detail = reference.url != nil ? " with page URL" : ""

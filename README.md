@@ -200,24 +200,27 @@ identity to avoid that. The distributable DMG workflow is documented in the [rel
 
 ### 引用窗口给 Claude / Cowork / Codex
 
-在目标窗口里**连按两下 `⌘`**（或同时按住左右两个 `⌘`），TriCap 直接把最前窗口的
-应用名、Bundle ID、PID、窗口标题、窗口 ID 和来源机器 `sourceHost` 复制为一行 JSON。
-引用 Chrome、Edge、Brave 或 Safari 时，还会读取该窗口当前标签页的网址并附加 `url`。
-支持的 App 可同时附加 `object`，例如访达所选路径、飞书群 ID 或 Monitor VNC 的远端窗口。
+在目标窗口里**连按两下 `⌘`**（或同时按住左右两个 `⌘`），TriCap 复制简洁的 Markdown 引用。
+支持的浏览器用标题和一个网页链接表示当前标签页，下一行提供来源 Mac、App 标识、窗口 ID 和 PID。
+支持的 App 还可带上所选文件路径、飞书群 ID、选区或 Monitor VNC 的远端窗口。
 窗口引用全程使用元数据。微信可引用窗口和系统公开的标题。具体字段和权限见[应用对象引用](docs/window-object-references-2026-12-03.md)。
-不需要点选，也不带任何说明文字。到 Claude 或 Codex 里粘贴，再写上要做的事即可，例如：
+粘贴到 Claude 或 Codex 后，在右花括号后的新行写提示词。
 
 ```text
-{"app":"Google Chrome","bundleId":"com.google.Chrome","pid":20240,"sourceHost":"Air.local","title":"项目文档 - 飞书云文档","url":"https://example.feishu.cn/docx/Example","windowId":119145} 读取这份文档
+{
+[光互连指南](https://example.feishu.cn/docx/Example)
+窗口 `119145` · PID `20240` · App `com.google.Chrome` · 来源 `Air.local`
+}
 ```
 
 要引用多个窗口，就在每个窗口里依次连按两下 `⌘`：一分钟内、且期间没复制别的内容时，
-新窗口会追加为下一行，提示会显示当前共几个窗口；同一窗口不会重复添加。
+每个窗口各占一段，提示会显示当前共几个窗口；同一窗口只刷新原引用。
 超过一分钟或中间复制过其他内容，则重新开始，只放当前窗口。
 
 双击 `⌘` 需要一次性授权「输入监控」：菜单 **Turn On ⌘⌘ Shortcut…** 或
 Settings → General → Window reference for Claude → **Turn On…**。
 未授权时，菜单 **Copy Front Window for Claude** 做同样的事。
+需要原始字段时，用 **Copy Front Window as JSON** 复制当前窗口的完整数据。
 
 浏览器网址需要一次性允许 TriCap 的「自动化」访问；拒绝授权、读取超时、窗口标题或位置不匹配时，
 仍复制窗口信息，只省略 `url`。仅附加 HTTP/HTTPS 网页地址，不附加浏览器内部页面、本地文件、

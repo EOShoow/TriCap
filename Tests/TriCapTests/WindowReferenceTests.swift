@@ -112,6 +112,35 @@ struct WindowReferenceTests {
         #expect(chosen?.id == 125133)
     }
 
+    @Test("Stacking follows the window server, not ScreenCaptureKit's list order (Feishu, 2026-11-19)")
+    func stackingFollowsWindowServer() {
+        // ScreenCaptureKit listed the mail window (15135) before the main window (143) while the
+        // main window was in front; ⌘⌘ then referenced the mail window.
+        let sckOrder: [UInt32] = [16776, 15879, 15135, 14667, 143]
+        let frontToBack: [UInt32] = [15879, 143, 15135, 16776, 14667]
+        let order = WindowStacking.order(windowIDs: sckOrder, frontToBack: frontToBack)
+        #expect(order == [3, 0, 2, 4, 1])
+
+        let frames: [UInt32: CGRect] = [
+            15135: CGRect(x: 298, y: 82, width: 969, height: 777),
+            143: CGRect(x: 543, y: 30, width: 1168, height: 805),
+        ]
+        let windows = zip(sckOrder, order).map { id, index in
+            window(
+                id: id, pid: [15135, 143].contains(id) ? 1051 : 700,
+                frame: frames[id] ?? CGRect(x: 0, y: 0, width: 800, height: 500), stackingIndex: index
+            )
+        }
+        let chosen = WindowReference.frontWindow(in: windows, frontmostProcessID: 1051, ownBundleIdentifier: nil)
+        #expect(chosen?.id == 143)
+    }
+
+    @Test("Windows the window server does not list keep their given order, after the listed ones")
+    func stackingFallback() {
+        #expect(WindowStacking.order(windowIDs: [5, 6, 7], frontToBack: []) == [0, 1, 2])
+        #expect(WindowStacking.order(windowIDs: [5, 6, 7, 8], frontToBack: [7, 99, 6]) == [2, 1, 0, 3])
+    }
+
     @Test("An app whose only window is small still gets that window")
     func smallOnlyWindow() {
         let windows = [

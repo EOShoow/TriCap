@@ -24,9 +24,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.0</string>
+	<string>0.3.0</string>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>4</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<!-- Menu-bar only: no Dock icon, no default main window. -->
@@ -35,7 +35,7 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>复制浏览器窗口引用时，TriCap 读取该窗口当前标签页的网址，便于在另一台电脑打开同一页面。不会修改网页或切换标签。</string>
+	<string>复制窗口引用时，TriCap 可读取浏览器的当前网址或访达的当前文件夹及所选文件路径。</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>TriCap. Includes libwebp (BSD-3-Clause) — see THIRD_PARTY_LICENSES.md.</string>
 	<key>NSSupportsAutomaticTermination</key>

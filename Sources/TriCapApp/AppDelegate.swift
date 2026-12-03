@@ -45,6 +45,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Consecutive ⌘⌘ presses within a minute add windows to one clipboard, one JSON line each.
     private var referenceBatch = WindowReferenceBatch()
+    private var pendingReference: Task<Void, Never>?
+    private var lastReferenceClipboardCount: Int?
     private var creatingOneDriveLink = false
 
     /// The single gate every capture entry point goes through. It stays occupied for the whole
@@ -200,6 +202,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         reference.target = self
         reference.image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
         menu.addItem(reference)
+
+        let appLink = NSMenuItem(title: "Reference Copied Feishu or Codex Link",
+                                 action: #selector(referenceCopiedAppLink), keyEquivalent: "")
+        appLink.target = self
+        menu.addItem(appLink)
 
         let fileLink = NSMenuItem(
             title: "Copy File Link via OneDrive…", action: #selector(copyOneDriveFileLink), keyEquivalent: ""
@@ -879,6 +886,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func referenceFrontWindowFromMenu() { referenceFrontWindow() }
 
+    @objc private func referenceCopiedAppLink() {
+        let pasteboard = NSPasteboard.general
+        guard let reference = WindowObjectRules.appLink(pasteboard.string(forType: .string)),
+              let text = try? reference.json() else {
+            toast.showNotice("Copy a Feishu message link, ID, or Codex chat link first.", systemImage: "link", isWarning: true)
+            return
+        }
+        pasteboard.clearContents()
+        if pasteboard.setString(text, forType: .string) {
+            toast.showNotice("Copied the app link reference. Paste it into Claude or Codex.", systemImage: "link", isWarning: false)
+        }
+    }
+
     /// A separate, explicit upload action: ordinary ⌘⌘ remains a local window/web reference.
     @objc private func copyOneDriveFileLink() {
         guard !creatingOneDriveLink else { return }
@@ -918,41 +938,44 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Command-Command: copy the front window's identity for Claude, with no picker and no click.
+    /// Command-Command copies window metadata and the supported object's reference.
     private func referenceFrontWindow() {
         // Read the front app before anything can activate TriCap. Opening TriCap's own menu does
         // not, so the menu command sees the same front app as the gesture.
         let front = NSWorkspace.shared.frontmostApplication
         let frontPID = front?.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : front?.processIdentifier
+        let pasteboard = NSPasteboard.general
+        let clipboardCount = pasteboard.changeCount
+        guard let window = WindowReferenceSurvey.frontWindow(frontmostProcessID: frontPID,
+                                                             ownBundleID: Bundle.main.bundleIdentifier) else {
+            toast.showNotice("No window in front. Click a window, then press ⌘ twice.", systemImage: "macwindow", isWarning: true)
+            return
+        }
+        let snapshot = WindowObjectReader.read(window)
+        let previous = pendingReference
 
-        Task { @MainActor in
-            // Window titles come from ScreenCaptureKit, which needs Screen Recording.
-            guard await ensurePermission() else { return }
-            let windows = await WindowSurvey.currentWindows()
-            guard let window = WindowReference.frontWindow(
-                in: windows, frontmostProcessID: frontPID, ownBundleIdentifier: Bundle.main.bundleIdentifier
-            ) else {
-                toast.showNotice("No window in front. Click a window, then press ⌘ twice.", systemImage: "macwindow", isWarning: true)
-                return
-            }
-            let page = BrowserWindowURL.read(for: window)
+        pendingReference = Task { @MainActor in
+            let object = await snapshot.resolve()
+            await previous?.value
+            guard pasteboard.changeCount == clipboardCount || pasteboard.changeCount == lastReferenceClipboardCount else { return }
             guard let reference = WindowReference(
-                window: window, sourceHost: ProcessInfo.processInfo.hostName, url: page.url
+                window: snapshot.window, sourceHost: ProcessInfo.processInfo.hostName, url: snapshot.url, object: object
             ) else { return }
-            let pasteboard = NSPasteboard.general
             let outcome = referenceBatch.add(reference, at: Date(), changeCount: pasteboard.changeCount)
+            guard let text = try? referenceBatch.text() else { return }
             pasteboard.clearContents()
-            if let text = try? referenceBatch.text(), pasteboard.setString(text, forType: .string) {
+            if pasteboard.setString(text, forType: .string) {
                 referenceBatch.didWrite(changeCount: pasteboard.changeCount)
+                lastReferenceClipboardCount = pasteboard.changeCount
                 let count = referenceBatch.references.count
-                let detail = reference.url == nil ? "" : " with page URL"
+                let detail = reference.url != nil ? " with page URL" : ""
                 var message = switch outcome {
                 case .started: "Copied “\(reference.displayName)”\(detail) — paste in Claude or Codex."
                 case .appended: "Added “\(reference.displayName)” — \(count) windows copied, paste in Claude."
                 case .alreadyIncluded: "“\(reference.displayName)” is already copied — \(count) windows, paste in Claude."
                 }
-                if page.permissionDenied {
-                    message += " Allow TriCap in Privacy & Security → Automation to include browser URLs."
+                if snapshot.automationDenied {
+                    message += " Allow TriCap in Privacy & Security → Automation for more detail."
                 }
                 toast.showNotice(message, systemImage: "link", isWarning: false)
             } else {

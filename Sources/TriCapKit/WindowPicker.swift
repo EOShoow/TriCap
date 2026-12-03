@@ -19,7 +19,7 @@ public struct WindowCandidate: Equatable, Sendable, Identifiable {
     public let applicationName: String?
     /// Together with the window ID, identifies the running instance rather than a similarly named app.
     public let processID: Int32?
-    /// Front-to-back position as reported by the window server: 0 is frontmost.
+    /// Front-to-back position as reported by the window server: 0 is frontmost. See ``WindowStacking``.
     public let stackingIndex: Int
 
     public init(
@@ -42,6 +42,30 @@ public struct WindowCandidate: Equatable, Sendable, Identifiable {
         self.applicationName = applicationName
         self.processID = processID
         self.stackingIndex = stackingIndex
+    }
+}
+
+/// Assigns ``WindowCandidate/stackingIndex`` from the window server's front-to-back order.
+public enum WindowStacking {
+    /// A stacking index for each of `windowIDs`, in the same order as `windowIDs`.
+    ///
+    /// Windows found in `frontToBack` rank by their position there. Windows missing from it
+    /// (off-screen, or the list was unavailable) come after all of those, keeping the order they
+    /// were given in, so an empty `frontToBack` leaves the given order unchanged.
+    public static func order(windowIDs: [UInt32], frontToBack: [UInt32]) -> [Int] {
+        var rank: [UInt32: Int] = [:]
+        for (index, id) in frontToBack.enumerated() where rank[id] == nil { rank[id] = index }
+        let sorted = windowIDs.indices.sorted { a, b in
+            switch (rank[windowIDs[a]], rank[windowIDs[b]]) {
+            case let (x?, y?): x != y ? x < y : a < b
+            case (_?, nil): true
+            case (nil, _?): false
+            case (nil, nil): a < b
+            }
+        }
+        var result = [Int](repeating: 0, count: windowIDs.count)
+        for (stackingIndex, position) in sorted.enumerated() { result[position] = stackingIndex }
+        return result
     }
 }
 

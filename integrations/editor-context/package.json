@@ -1,0 +1,12 @@
+{
+  "name": "tricap-editor-context",
+  "displayName": "TriCap Editor Context",
+  "publisher": "tricap-local",
+  "version": "0.1.0",
+  "description": "Provide the focused local editor file and selection range to TriCap on this Mac.",
+  "engines": { "vscode": "^1.85.0" },
+  "main": "./extension.js",
+  "extensionKind": ["ui"],
+  "activationEvents": ["onStartupFinished"],
+  "categories": ["Other"]
+}

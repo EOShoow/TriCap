@@ -34,10 +34,22 @@ public enum WindowSurvey {
             return []
         }
 
-        // SCK returns windows front to back; preserve that as the stacking order.
-        return content.windows.enumerated().map { index, window in
-            candidate(from: window, stackingIndex: index, primaryHeightInPoints: primaryHeight)
+        // ScreenCaptureKit does not return windows in stacking order: on 2026-11-19 it listed a
+        // Feishu mail window ahead of the Feishu main window that was in front of it, and ⌘⌘
+        // referenced the wrong one. The window server's own list is documented front to back.
+        let order = WindowStacking.order(
+            windowIDs: content.windows.map(\.windowID), frontToBack: onScreenWindowIDsFrontToBack()
+        )
+        return zip(content.windows, order).map { window, stackingIndex in
+            candidate(from: window, stackingIndex: stackingIndex, primaryHeightInPoints: primaryHeight)
         }
+    }
+
+    /// On-screen window IDs, frontmost first, from `CGWindowListCopyWindowInfo`. IDs and order
+    /// need no permission; empty if the window server gives nothing.
+    private static func onScreenWindowIDsFrontToBack() -> [UInt32] {
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return info.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
     }
 
     /// Convert one `SCWindow`. Exposed for the self-test, which prints the conversion.

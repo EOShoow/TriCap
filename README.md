@@ -173,7 +173,7 @@ TriCap needs **Screen & System Audio Recording**. macOS asks once, the first tim
 **Ad-hoc signing caveat.** `build-app.sh` signs the bundle ad-hoc by default, so its TCC identity
 is the code-directory hash, which changes on every rebuild — macOS then treats each build as a
 different app and asks for permission again. Set `CODESIGN_IDENTITY` to a stable Developer ID
-identity to avoid that. This repository does not sign, notarize or publish.
+identity to avoid that. The distributable DMG workflow is documented in the [release plan](release/RELEASE_PLAN.md).
 
 ---
 
@@ -203,6 +203,8 @@ identity to avoid that. This repository does not sign, notarize or publish.
 在目标窗口里**连按两下 `⌘`**（或同时按住左右两个 `⌘`），TriCap 直接把最前窗口的
 应用名、Bundle ID、PID、窗口标题、窗口 ID 和来源机器 `sourceHost` 复制为一行 JSON。
 引用 Chrome、Edge、Brave 或 Safari 时，还会读取该窗口当前标签页的网址并附加 `url`。
+支持的 App 可同时附加 `object`，例如访达所选路径、飞书群 ID 或 Monitor VNC 的远端窗口。
+窗口引用全程使用元数据。微信可引用窗口和系统公开的标题。具体字段和权限见[应用对象引用](docs/window-object-references-2026-12-03.md)。
 不需要点选，也不带任何说明文字。到 Claude 或 Codex 里粘贴，再写上要做的事即可，例如：
 
 ```text

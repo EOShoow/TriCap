@@ -214,9 +214,15 @@ struct SettingsView: View {
                     }
                 }
             }
-            Text("Copies the front window's identity and source computer. Chrome, Edge, Brave and Safari also include the page URL with Automation access. Add other windows within a minute, one line each. Paste into Claude or Codex and add your request. Another computer opens the URL with its own login and page access. The menu command works without Input Monitoring. TriCap never reads what you type.")
+            Text("Copies window details without a screenshot. Automation adds browser URLs and Finder paths. Accessibility can add titles, links, and selections exposed by supported apps. Paste the reference into Claude or Codex with your request.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Button("Open Accessibility Settings…") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            .font(.caption)
         }
     }
 

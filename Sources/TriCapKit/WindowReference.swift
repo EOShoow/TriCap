@@ -14,8 +14,14 @@ public struct WindowReference: Equatable, Sendable {
     public let windowTitle: String?
     public let sourceHost: String?
     public let url: String?
+    public let object: WindowObjectReference?
 
-    public init?(window: WindowCandidate, sourceHost: String? = nil, url: String? = nil) {
+    public init?(
+        window: WindowCandidate,
+        sourceHost: String? = nil,
+        url: String? = nil,
+        object: WindowObjectReference? = nil
+    ) {
         guard let bundle = window.bundleIdentifier, !bundle.isEmpty,
               let pid = window.processID, pid > 0, window.id != 0 else { return nil }
         applicationName = Self.visibleText(window.applicationName)
@@ -25,6 +31,7 @@ public struct WindowReference: Equatable, Sendable {
         windowTitle = Self.visibleText(window.title)
         self.sourceHost = Self.visibleText(sourceHost)
         self.url = BrowserPageReference.webURL(url)
+        self.object = object
     }
 
     /// Drops invisible format characters (Unicode category Cf: zero-width spaces and joiners,
@@ -81,12 +88,13 @@ public struct WindowReference: Equatable, Sendable {
             let title: String?
             let sourceHost: String?
             let url: String?
+            let object: WindowObjectReference?
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let data = try encoder.encode(Payload(
             app: applicationName, bundleId: bundleIdentifier, pid: processID,
-            windowId: windowID, title: windowTitle, sourceHost: sourceHost, url: url
+            windowId: windowID, title: windowTitle, sourceHost: sourceHost, url: url, object: object
         ))
         return String(decoding: data, as: UTF8.self).replacingOccurrences(of: "`", with: "\\u0060")
     }

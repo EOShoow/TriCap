@@ -6,10 +6,11 @@
 //
 //     swift scripts/generate-icon.swift Resources/AppIcon
 //
-// Design: a viewfinder — four corner brackets around an open centre — in a deep-to-bright blue
-// vertical gradient, with a single small coral shutter dot at the optical centre. No text, no
-// letterforms, no third-party marks. The brackets thicken and the dot grows proportionally at
-// small sizes so the silhouette survives at 16 pt, where a hairline would disappear.
+// Design: a viewfinder — four corner brackets around an open centre — in a deep-emerald to
+// bright-teal vertical gradient, with three horizontal dots at the optical centre (coral centre
+// flanked by crisp white dots, echoing both "Tri" and the floating dot shelf). This also makes
+// builds from v0.3.6 onward unmistakable from older blue single-dot builds at 16 pt in System
+// Settings.
 
 import AppKit
 import CoreGraphics
@@ -17,14 +18,16 @@ import Foundation
 
 // MARK: - Palette
 
-/// Deep navy at the top of the rounded square.
-let deepBlue = CGColor(srgbRed: 0.055, green: 0.180, blue: 0.420, alpha: 1)
-/// Bright azure at the bottom.
-let brightBlue = CGColor(srgbRed: 0.145, green: 0.510, blue: 0.925, alpha: 1)
-/// The viewfinder brackets: near-white, so they read on the blue at any size.
-let bracketColor = CGColor(srgbRed: 0.965, green: 0.980, blue: 1.0, alpha: 1)
-/// The shutter dot. Deliberately the only warm colour, and a small fraction of the area.
-let coral = CGColor(srgbRed: 1.0, green: 0.376, blue: 0.325, alpha: 1)
+/// Deep pine-emerald at the top of the rounded square.
+let deepEmerald = CGColor(srgbRed: 0.035, green: 0.255, blue: 0.275, alpha: 1)
+/// Vibrant teal-jade at the bottom.
+let brightTeal = CGColor(srgbRed: 0.085, green: 0.655, blue: 0.565, alpha: 1)
+/// The viewfinder brackets: near-white, so they read on the emerald at any size.
+let bracketColor = CGColor(srgbRed: 0.965, green: 0.995, blue: 0.985, alpha: 1)
+/// The centre dot: warm coral contrast against the cool emerald body.
+let coral = CGColor(srgbRed: 1.0, green: 0.420, blue: 0.340, alpha: 1)
+/// Flanking dots: crisp ice-white so the 3-dot motif remains legible even at 16 px.
+let sideDotColor = CGColor(srgbRed: 0.950, green: 0.995, blue: 0.985, alpha: 0.96)
 
 // MARK: - Drawing
 
@@ -60,7 +63,7 @@ func drawIcon(size: CGFloat) -> CGImage? {
     context.clip()
     if let gradient = CGGradient(
         colorsSpace: colorSpace,
-        colors: [deepBlue, brightBlue] as CFArray,
+        colors: [deepEmerald, brightTeal] as CFArray,
         locations: [0, 1]
     ) {
         // Top-to-bottom: deep at the top, bright at the bottom.
@@ -114,18 +117,27 @@ func drawIcon(size: CGFloat) -> CGImage? {
         context.strokePath()
     }
 
-    // --- shutter dot -----------------------------------------------------------------------
-    // Small, warm, and exactly centred: the one point of contrast, and what makes the mark read
-    // as a camera rather than a crop tool.
-    let dotRadius = max(1.2, frame.width * 0.105 * (size <= 32 ? 1.25 : 1.0))
-    let dot = CGRect(
-        x: body.midX - dotRadius,
-        y: body.midY - dotRadius,
-        width: dotRadius * 2,
-        height: dotRadius * 2
-    )
-    context.setFillColor(coral)
-    context.fillEllipse(in: dot)
+    // --- three-dot reference motif ---------------------------------------------------------
+    // Three horizontal dots centred inside the viewfinder: coral centre flanked by bright white
+    // dots, giving an unmistakable silhouette at 16 px while echoing the dot shelf.
+    let centreRadius = max(1.3, frame.width * 0.105 * (size <= 32 ? 1.25 : 1.0))
+    let sideRadius = max(1.0, centreRadius * 0.78)
+    let dotPitch = frame.width * (size <= 32 ? 0.28 : 0.25)
+
+    for (offset, radius, color) in [
+        (-dotPitch, sideRadius, sideDotColor),
+        (0 as CGFloat, centreRadius, coral),
+        (dotPitch, sideRadius, sideDotColor),
+    ] {
+        let dot = CGRect(
+            x: body.midX + offset - radius,
+            y: body.midY - radius,
+            width: radius * 2,
+            height: radius * 2
+        )
+        context.setFillColor(color)
+        context.fillEllipse(in: dot)
+    }
 
     return context.makeImage()
 }

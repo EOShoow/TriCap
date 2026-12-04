@@ -55,6 +55,7 @@ struct ReferenceDotShelfView: View {
     var onCopy: (ReferenceClipboard.Selection) -> Void = { _ in }
     var onEdit: (ReferenceClipboard.Item.ID?) -> Void = { _ in }
     var onHover: (ReferenceClipboard.Item.ID, NSView, Bool) -> Void = { _, _, _ in }
+    var onNotice: (String, Bool) -> Void = { _, _ in }
     var onMove: () -> Void = {}
     var positionMenu: () -> NSMenu? = { nil }
 
@@ -135,7 +136,8 @@ struct ReferenceDotShelfView: View {
         .background(selected ? tint.opacity(0.12) : Color.primary.opacity(0.06), in: Capsule())
         .accessibilityHidden(true)
         .overlay {
-            ReferenceDotDragArea(clipboard: clipboard, item: nil, onCopy: onCopy, onEdit: onEdit, onHover: onHover)
+            ReferenceDotDragArea(clipboard: clipboard, item: nil, onCopy: onCopy, onEdit: onEdit, onHover: onHover,
+                                 onNotice: onNotice)
         }
     }
 
@@ -182,7 +184,8 @@ struct ReferenceDotShelfView: View {
         .frame(width: Layout.dotWidth, height: Layout.controlHeight)
         .accessibilityHidden(true)
         .overlay {
-            ReferenceDotDragArea(clipboard: clipboard, item: item, onCopy: onCopy, onEdit: onEdit, onHover: onHover)
+            ReferenceDotDragArea(clipboard: clipboard, item: item, onCopy: onCopy, onEdit: onEdit, onHover: onHover,
+                                 onNotice: onNotice)
         }
     }
 

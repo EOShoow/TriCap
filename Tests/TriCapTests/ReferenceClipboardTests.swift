@@ -301,6 +301,37 @@ import TriCapKit
         }
     }
 
+    @Test func dropTargetPolicyDetectsUnoccludedAntigravityAndSkipsOtherApps() {
+        #expect(ReferenceDropTargetPolicy.needsAutoPaste(bundleIdentifier: "com.google.antigravity"))
+        #expect(ReferenceDropTargetPolicy.needsAutoPaste(bundleIdentifier: "com.google.antigravity-ide"))
+        #expect(!ReferenceDropTargetPolicy.needsAutoPaste(bundleIdentifier: "com.openai.codex"))
+        #expect(!ReferenceDropTargetPolicy.needsAutoPaste(bundleIdentifier: nil))
+
+        let own = ReferenceDropTargetPolicy.WindowEntry(
+            processID: 100, layer: 0, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800), bundleIdentifier: "app.tricap.TriCap"
+        )
+        let menuBar = ReferenceDropTargetPolicy.WindowEntry(
+            processID: 200, layer: 25, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800), bundleIdentifier: "com.apple.WindowServer"
+        )
+        let agy = ReferenceDropTargetPolicy.WindowEntry(
+            processID: 300, layer: 0, bounds: CGRect(x: 0, y: 0, width: 1000, height: 700), bundleIdentifier: "com.google.antigravity"
+        )
+        let codex = ReferenceDropTargetPolicy.WindowEntry(
+            processID: 400, layer: 0, bounds: CGRect(x: 500, y: 0, width: 600, height: 700), bundleIdentifier: "com.openai.codex"
+        )
+
+        let agyHit = ReferenceDropTargetPolicy.topmostWindow(
+            at: CGPoint(x: 200, y: 300), in: [own, menuBar, codex, agy], ignoringProcessID: 100
+        )
+        #expect(agyHit?.bundleIdentifier == "com.google.antigravity")
+
+        let occludedHit = ReferenceDropTargetPolicy.topmostWindow(
+            at: CGPoint(x: 700, y: 300), in: [own, menuBar, codex, agy], ignoringProcessID: 100
+        )
+        #expect(occludedHit?.bundleIdentifier == "com.openai.codex")
+        #expect(!ReferenceDropTargetPolicy.needsAutoPaste(bundleIdentifier: occludedHit?.bundleIdentifier))
+    }
+
     @Test func keepsChatApprovalAndEachAttachmentSeparateInTheSameWindow() throws {
         try withPasteboard { clipboard, board in
             let chat = window(18, title: "示例会话", object: WindowObjectReference(kind: .feishu))

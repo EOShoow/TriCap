@@ -9,6 +9,7 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate {
     private let presentation = ReferenceDotShelfPresentation()
     private let onCopy: (ReferenceClipboard.Selection) -> Bool
     private let onEdit: (ReferenceClipboard.Item.ID?) -> Void
+    private let onNotice: (String, Bool) -> Void
     private var panel: ReferenceDotShelfPanel?
     private var preview: NSPanel?
     private var positioning = false
@@ -16,11 +17,13 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate {
     private var settleBump: Task<Void, Never>?
 
     init(clipboard: ReferenceClipboard, store: SettingsStore, onCopy: @escaping (ReferenceClipboard.Selection) -> Bool,
-         onEdit: @escaping (ReferenceClipboard.Item.ID?) -> Void) {
+         onEdit: @escaping (ReferenceClipboard.Item.ID?) -> Void,
+         onNotice: @escaping (String, Bool) -> Void = { _, _ in }) {
         self.clipboard = clipboard
         self.store = store
         self.onCopy = onCopy
         self.onEdit = onEdit
+        self.onNotice = onNotice
         super.init()
         NotificationCenter.default.addObserver(
             self, selector: #selector(screenParametersChanged),
@@ -93,6 +96,7 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate {
             clipboard: clipboard, presentation: presentation,
             onCopy: { [weak self] selection in self?.copyAndReturnFocus(selection) }, onEdit: onEdit,
             onHover: { [weak self] id, source, inside in self?.hover(id, source: source, inside: inside) },
+            onNotice: onNotice,
             onMove: { [weak self] in self?.beginMoving() },
             positionMenu: { [weak self] in self?.makePositionMenu() }
         ))

@@ -31,7 +31,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var referenceShelf = ReferenceDotShelfController(
         clipboard: referenceClipboard, store: store,
         onCopy: { [weak self] selection in self?.copyReferenceSelection(selection) == true },
-        onEdit: { [weak self] id in self?.presentReferenceClipboard(focusing: id) }
+        onEdit: { [weak self] id in self?.presentReferenceClipboard(focusing: id) },
+        onNotice: { [weak self] message, isWarning in
+            self?.toast.showNotice(message, systemImage: isWarning ? "exclamationmark.triangle" : "clipboard",
+                                   isWarning: isWarning)
+        }
     )
     private let editorPresenter = EditorPresenter()
     private let toast = ExportToastPresenter()

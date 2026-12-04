@@ -8,6 +8,7 @@ struct ReferenceDotDragArea: NSViewRepresentable {
     let onCopy: (ReferenceClipboard.Selection) -> Void
     let onEdit: (ReferenceClipboard.Item.ID?) -> Void
     let onHover: (ReferenceClipboard.Item.ID, NSView, Bool) -> Void
+    var onNotice: (String, Bool) -> Void = { _, _ in }
 
     func makeNSView(context: Context) -> ReferenceDotDragSource {
         ReferenceDotDragSource(clipboard: clipboard)
@@ -18,6 +19,7 @@ struct ReferenceDotDragArea: NSViewRepresentable {
         view.onCopy = onCopy
         view.onEdit = onEdit
         view.onHover = onHover
+        view.onNotice = onNotice
         if let item {
             view.setAccessibilityLabel(item.title)
             view.setAccessibilityHelp(item.summary)
@@ -38,6 +40,7 @@ final class ReferenceDotDragSource: NSView, NSDraggingSource {
     var onCopy: (ReferenceClipboard.Selection) -> Void = { _ in }
     var onEdit: (ReferenceClipboard.Item.ID?) -> Void = { _ in }
     var onHover: (ReferenceClipboard.Item.ID, NSView, Bool) -> Void = { _, _, _ in }
+    var onNotice: (String, Bool) -> Void = { _, _ in }
 
     private struct Lift {
         let selection: ReferenceClipboard.Selection
@@ -154,8 +157,25 @@ final class ReferenceDotDragSource: NSView, NSDraggingSource {
         self.lift = nil
         let shelfFrame = dragWindow?.frame ?? lift.shelfFrame
         dragWindow = nil
-        clipboard.completeDrag(lift.selection, operation: operation, screenPoint: screenPoint, shelfFrame: shelfFrame,
-                               retaining: lift.keepAtPickup || NSEvent.modifierFlags.contains(.option))
+        let dropPoint = NSEvent.mouseLocation
+        let retaining = lift.keepAtPickup || NSEvent.modifierFlags.contains(.option)
+        if !operation.isEmpty, !shelfFrame.contains(dropPoint),
+           let autoPaste = ReferenceDropAutoPaste.targetIfNeeded(atAppKitPoint: dropPoint) {
+            ReferenceDropAutoPaste.deliver(
+                lift.selection,
+                operation: operation,
+                dropPoint: dropPoint,
+                quartzPoint: autoPaste.quartzPoint,
+                shelfFrame: shelfFrame,
+                retaining: retaining,
+                target: autoPaste.target,
+                clipboard: clipboard,
+                onNotice: onNotice
+            )
+            return
+        }
+        clipboard.completeDrag(lift.selection, operation: operation, screenPoint: dropPoint, shelfFrame: shelfFrame,
+                               retaining: retaining)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

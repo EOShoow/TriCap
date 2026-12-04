@@ -98,6 +98,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// copies a *relative* reference instead of an absolute path.
     public var markdownVaultRootPath: String?
     public var markdownLinkStyle: MarkdownLinkStyle
+    public var referenceShelfPlacement: ReferenceShelfPlacement
 
     public var stillFormat: OutputFormat
     /// 0...100, used for JPEG and static WebP. PNG ignores it — see `OutputFormat.usesQualityParameter`.
@@ -136,6 +137,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         saveDirectoryPath: String = AppSettings.defaultSaveDirectory.path,
         markdownVaultRootPath: String? = nil,
         markdownLinkStyle: MarkdownLinkStyle = .markdown,
+        referenceShelfPlacement: ReferenceShelfPlacement = ReferenceShelfPlacement(),
         stillFormat: OutputFormat = .png,
         stillQuality: Int = AppSettings.defaultPreset.values!.stillQuality,
         qualityPreset: QualityPreset = AppSettings.defaultPreset,
@@ -161,6 +163,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.saveDirectoryPath = saveDirectoryPath
         self.markdownVaultRootPath = markdownVaultRootPath
         self.markdownLinkStyle = markdownLinkStyle
+        self.referenceShelfPlacement = referenceShelfPlacement
         self.stillFormat = stillFormat
         self.stillQuality = stillQuality.clamped(to: 0...100)
         self.qualityPreset = qualityPreset
@@ -267,6 +270,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Decoding tolerates missing keys so a settings blob written by an older build keeps working.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        referenceShelfPlacement = try c.decodeIfPresent(ReferenceShelfPlacement.self, forKey: .referenceShelfPlacement)
+            ?? ReferenceShelfPlacement()
         let fallback = AppSettings()
         hotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .hotKey) ?? fallback.hotKey
         // Absent in every blob written before pinning existed: fall back to the shipped F3.

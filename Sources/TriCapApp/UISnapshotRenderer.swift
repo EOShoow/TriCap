@@ -43,6 +43,30 @@ enum UISnapshotRenderer {
 
         let store = SettingsStore(defaults: snapshotDefaults())
 
+        let referenceClipboard = ReferenceClipboard()
+        referenceClipboard.add(title: "Equipment delivery", text: "{Mail · Equipment delivery}")
+        referenceClipboard.add(title: "Weekly planning notes", text: "{Notes · Weekly planning notes}")
+        referenceClipboard.add(title: "Project review", text: "{Mail · Project review · From Sample Sender · 10:30 · Window 117 · Sample Mac}")
+        referenceClipboard.toggleSelection(referenceClipboard.items[0].id)
+        referenceClipboard.toggleSelection(referenceClipboard.items[2].id)
+        referenceClipboard.edit(nil)
+        try write(
+            hosting(
+                ReferenceClipboardView(clipboard: referenceClipboard, onCopy: { _ in }),
+                size: ReferenceClipboardPanel.defaultSize
+            ),
+            to: directory.appendingPathComponent("24-reference-clipboard.png")
+        )
+        let noticeContainer = offscreenContainer(size: CGSize(width: ExportToastPresenter.width, height: 52))
+        let referenceNotice = NSHostingView(rootView: NoticeView(
+            message: "Copied “Project review”.", systemImage: "link", isWarning: false, onEditReference: {}
+        ))
+        referenceNotice.frame = noticeContainer.bounds
+        noticeContainer.addSubview(referenceNotice)
+        settle(noticeContainer)
+        try write(noticeContainer, to: directory.appendingPathComponent("25-reference-toast.png"))
+        try renderDotShelf(into: directory)
+
         let oneDriveAlert = OneDriveFileLink.uploadConfirmation(for: URL(fileURLWithPath: "/Example/项目资料.pdf"))
         oneDriveAlert.layout()
         if let content = oneDriveAlert.window.contentView {
@@ -237,6 +261,66 @@ enum UISnapshotRenderer {
     }
 
     // MARK: - Individual snapshots
+
+    private static func renderDotShelf(into directory: URL) throws {
+        let clipboard = ReferenceClipboard()
+        let presentation = ReferenceDotShelfPresentation()
+        func save(_ file: String, preview: ReferenceClipboard.Item? = nil) throws {
+            let shelfSize = ReferenceDotShelfLayout(count: clipboard.items.count).windowSize
+            let shelf = ReferenceDotShelfView(clipboard: clipboard, presentation: presentation)
+                .frame(width: shelfSize.width, height: shelfSize.height)
+            let view = VStack(spacing: 2) {
+                shelf
+                if let preview { ReferenceDotPreview(item: preview).padding(.bottom, 6) }
+            }
+            let size = preview == nil ? shelfSize : CGSize(
+                width: max(shelfSize.width, ReferenceDotPreview.size.width),
+                height: shelfSize.height + 8 + ReferenceDotPreview.size.height
+            )
+            try write(hosting(view, size: size), to: directory.appendingPathComponent(file))
+        }
+
+        clipboard.add(title: "示例交付确认", text: "{示例交付确认}", summary: "飞书邮箱 · 示例发件人 · 09:20")
+        try save("26-dot-shelf-single.png")
+
+        clipboard.add(title: "联调记录", text: "{联调记录}", summary: "TextEdit · 窗口 21")
+        var drawer = WindowObjectReference(kind: .feishu)
+        drawer.url = "https://approval.feishu.cn/desktop/sidebar#/task-detail/fixture-1"
+        drawer.approval = FeishuApprovalReference(title: "示例合同审批", serial: "FIX-01")
+        drawer.attachment = "Fixture Contract A.pdf"
+        let window = WindowCandidate(id: 17, frame: .zero, bundleIdentifier: "com.electron.lark",
+                                     applicationName: "飞书", processID: 42)
+        guard let reference = WindowReference(window: window, sourceHost: "Fixture Mac", object: drawer),
+              let capture = clipboard.collect(reference, generation: clipboard.generation, atChangeCount: 0),
+              let hovered = clipboard.items.first(where: { $0.id == capture.itemID }) else {
+            throw TriCapError.encodingFailed("could not prepare the offscreen approval fixture")
+        }
+        clipboard.add(title: "批次记录", text: "{批次记录}", summary: "Safari · 窗口 48")
+        clipboard.add(title: "会议议程", text: "{会议议程}", summary: "备忘录 · 窗口 52")
+        clipboard.toggleSelection(clipboard.items[1].id)
+        clipboard.toggleSelection(clipboard.items[3].id)
+        try save("27-dot-shelf-multi-selected.png")
+
+        presentation.hoveredID = hovered.id
+        try save("28-dot-shelf-hover-preview.png", preview: hovered)
+
+        presentation.hoveredID = nil
+        let selected = clipboard.selection
+        clipboard.clearSelection()
+        for index in 6...11 { clipboard.add(title: "窗口 \(index)", text: "{窗口 \(index)}") }
+        try save("29-dot-shelf-overflow.png")
+
+        if let single = clipboard.selection(for: hovered.id), let multiple = selected {
+            let size = CGSize(width: 290, height: 54)
+            let badges = HStack(spacing: 12) {
+                Image(nsImage: ReferenceDotDragSource.dragImage(for: single))
+                Image(nsImage: ReferenceDotDragSource.dragImage(for: multiple))
+            }
+            .frame(width: size.width, height: size.height)
+            try write(hosting(badges, size: size),
+                      to: directory.appendingPathComponent("30-dot-shelf-drag-previews.png"))
+        }
+    }
 
     /// The real ``SelectionOverlayView`` with a live selection, over a synthetic desktop.
     private static func selectionOverlaySnapshot(recording: Bool = true) throws -> NSBitmapImageRep {

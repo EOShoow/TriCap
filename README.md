@@ -201,21 +201,24 @@ identity to avoid that. The distributable DMG workflow is documented in the [rel
 ### 引用窗口给 Claude / Cowork / Codex
 
 在目标窗口里**连按两下 `⌘`**（或同时按住左右两个 `⌘`），TriCap 复制简洁的 Markdown 引用。
-支持的浏览器用标题和一个网页链接表示当前标签页，下一行提供来源 Mac、App 标识、窗口 ID 和 PID。
+普通引用把标题、来源 Mac、App 标识、窗口 ID 和 PID 放在同一行。支持的浏览器标题也可点击跳转到当前网页。
 支持的 App 还可带上所选文件路径、飞书群 ID、选区或 Monitor VNC 的远端窗口。
+飞书邮箱中打开一封邮件后双击 `⌘`，引用会带邮件主题。辅助功能公开发件人和时间时也会附上。
+飞书主窗口中，将鼠标移到审批抽屉、内嵌文档或附件，再双击 `⌘`，可引用对应子页。审批链接会附上可读的标题与编号，命中文件时再附上文件名。光标在聊天区时采集聊天上下文。
 窗口引用全程使用元数据。微信可引用窗口和系统公开的标题。具体字段和权限见[应用对象引用](docs/window-object-references-2026-12-03.md)。
 粘贴到 Claude 或 Codex 后，在右花括号后的新行写提示词。
 
 ```text
-{
-[光互连指南](https://example.feishu.cn/docx/Example)
-窗口 `119145` · PID `20240` · App `com.google.Chrome` · 来源 `Air.local`
-}
+{[飞书审批 · 示例合同审批](https://approval.feishu.cn/desktop/sidebar#/task-detail/fixture-1) · 编号 `FIX-01` · 附件 `Fixture Contract A.pdf` · 窗口 `17` · PID `42` · App `com.electron.lark` · 来源 `FixtureMac.local`}
 ```
 
-要引用多个窗口，就在每个窗口里依次连按两下 `⌘`：一分钟内、且期间没复制别的内容时，
-每个窗口各占一段，提示会显示当前共几个窗口；同一窗口只刷新原引用。
-超过一分钟或中间复制过其他内容，则重新开始，只放当前窗口。
+多条普通引用每条占一行。所选文字和多个文件的清单保留各自的换行。
+
+双击 `⌘` 后，浮窗每条引用显示一个圆点，直接 `⌘V` 粘贴全部。普通窗口和同一个飞书附件重复采集时原位刷新。同一窗口中的不同审批单、附件和聊天可各占一个圆点，飞书邮件每次独立保留。引用可跨时间累积，清空时浮窗收起。
+
+悬停可看标题和定位摘要。直接拖圆点投放单条，单击多个圆点可多选。左侧「全部 N」或「已选 M」手柄支持拖出对应引用，也可单击复制后 `⌘V`。目标接收后移出对应圆点，按住 `⌥` 时保留。双击圆点或点编辑图标可修改文字，菜单 **Reference Clipboard…** 也能打开编辑器。系统剪贴板被其他 App 改写后，移除圆点会保留那次复制的内容。
+
+用最左侧六点握把拖移浮窗，松手后自动记住位置。握把右键菜单和 **Settings → General → Reference shelf position** 都可切换四角停靠，**Reset Position** 恢复默认右上角。
 
 双击 `⌘` 需要一次性授权「输入监控」：菜单 **Turn On ⌘⌘ Shortcut…** 或
 Settings → General → Window reference for Claude → **Turn On…**。

@@ -107,6 +107,7 @@ struct SettingsView: View {
 
             Section {
                 windowReferenceRow
+                referenceShelfPositionRow
             } header: {
                 Text("Window reference for Claude")
             }
@@ -158,6 +159,29 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .padding(.top, 8)
         .onAppear { loginItem.refresh() }
+    }
+
+    private var referenceShelfPositionRow: some View {
+        LabeledContent("Reference shelf position") {
+            Picker("Reference shelf position", selection: Binding<ReferenceShelfCorner?>(
+                get: {
+                    let position = store.settings.referenceShelfPlacement
+                    return position.anchor == nil ? position.corner : nil
+                },
+                set: { if let corner = $0 { store.settings.referenceShelfPlacement = .init(corner: corner) } }
+            )) {
+                if store.settings.referenceShelfPlacement.anchor != nil {
+                    Text("Custom").tag(nil as ReferenceShelfCorner?).disabled(true)
+                }
+                ForEach(ReferenceShelfCorner.allCases, id: \.self) { corner in
+                    Text(corner.displayName).tag(Optional(corner))
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
+            Button("Reset Position") { store.settings.referenceShelfPlacement = .init() }
+        }
     }
 
     /// Launch at login, driven entirely by `SMAppService.mainApp.status` — the system's answer is

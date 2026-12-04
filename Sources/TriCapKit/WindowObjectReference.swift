@@ -15,6 +15,9 @@ public struct WindowObjectReference: Equatable, Sendable, Encodable {
     public var threadId: String?
     public var chatId: String?
     public var messageId: String?
+    public var mail: FeishuMailReference?
+    public var approval: FeishuApprovalReference?
+    public var attachment: String?
     public var selectedText: String?
     public var line: Int?
     public var endLine: Int?
@@ -27,6 +30,28 @@ public struct WindowObjectReference: Equatable, Sendable, Encodable {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return String(decoding: try encoder.encode(self), as: UTF8.self)
             .replacingOccurrences(of: "`", with: "\\u0060")
+    }
+}
+
+public struct FeishuMailReference: Equatable, Sendable, Encodable {
+    public let subject: String
+    public let sender: String?
+    public let sentAt: String?
+
+    public init(subject: String, sender: String? = nil, sentAt: String? = nil) {
+        self.subject = subject
+        self.sender = sender
+        self.sentAt = sentAt
+    }
+}
+
+public struct FeishuApprovalReference: Equatable, Sendable, Encodable {
+    public let title: String?
+    public let serial: String?
+
+    public init(title: String? = nil, serial: String? = nil) {
+        self.title = title
+        self.serial = serial
     }
 }
 
@@ -52,6 +77,12 @@ public struct RemoteWindowReference: Equatable, Sendable, Codable {
 }
 
 public enum WindowObjectRules {
+    private static let feishuDomains = ["feishu.cn", "larksuite.com", "larkoffice.com"]
+    private static let feishuPaths = [
+        "/client/", "/docx/", "/wiki/", "/sheets/", "/base/", "/drive/",
+        "/desktop/", "/approval/", "/file/", "/minutes/", "/mindnotes/", "/slides/", "/task-detail/",
+    ]
+
     public static func appLink(_ raw: String?) -> WindowObjectReference? {
         guard let raw, (1...4096).contains(raw.utf8.count) else { return nil }
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -73,13 +104,17 @@ public enum WindowObjectRules {
             codex.url = "codex://threads/\(thread)"
             return codex
         }
+        let approvalPath = parts.path.contains("/approval/") || parts.path.contains("/task-detail/")
         guard parts.scheme?.lowercased() == "https", let url = BrowserPageReference.webURL(text),
-              ["feishu.cn", "larksuite.com", "larkoffice.com"].contains(where: {
+              feishuDomains.contains(where: {
                   host == $0 || host.hasSuffix(".\($0)")
-              }), ["/client/", "/docx/", "/wiki/", "/sheets/", "/base/", "/drive/"].contains(where: {
-                  parts.path.hasPrefix($0)
-              }) else { return nil }
+              }), approvalPath || feishuPaths.contains(where: { parts.path.hasPrefix($0) }) else { return nil }
         feishu.url = url
+        let fragmentPath = parts.fragment?.split(separator: "?", maxSplits: 1).first ?? ""
+        let approvalRoute = approvalPath || fragmentPath.contains("/approval/") || fragmentPath.contains("/task-detail/")
+        if approvalRoute || feishuDomains.contains(where: { host == "approval.\($0)" }) {
+            feishu.approval = FeishuApprovalReference()
+        }
         if parts.path.hasPrefix("/client/") {
             let items = parts.queryItems ?? []
             feishu.chatId = uniqueFeishuID(items, names: ["openChatId", "chat_id"], prefix: "oc_")

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 import TriCapKit
@@ -62,6 +63,18 @@ public final class SettingsStore: ObservableObject {
         } else {
             settings = AppSettings()
         }
+        migrateReferenceShelfPosition()
+    }
+
+    private func migrateReferenceShelfPosition() {
+        let legacyKey = "ReferenceDotShelf.topRight"
+        guard let saved = defaults.string(forKey: legacyKey) else { return }
+        let point = NSPointFromString(saved)
+        if settings.referenceShelfPlacement == ReferenceShelfPlacement(),
+           let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) {
+            settings.referenceShelfPlacement.anchor = .init(point: point, screenFrame: screen.frame, corner: .topRight)
+        }
+        defaults.removeObject(forKey: legacyKey)
     }
 
     private func persist() {

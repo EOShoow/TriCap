@@ -7,6 +7,8 @@ import TriCapKit
 @MainActor
 struct WindowAccessibility {
     private static let webAreaRole = "AXWebArea"
+    private let application: AXUIElement
+    private let quartzFrame: CGRect
     let window: AXUIElement
     let focus: AXUIElement?
     let deadline: TimeInterval
@@ -22,9 +24,11 @@ struct WindowAccessibility {
         var point = CGPoint.zero
         var dimensions = CGSize.zero
         guard AXValueGetValue(position, .cgPoint, &point), AXValueGetValue(size, .cgSize, &dimensions) else { return nil }
-        let frame = CoordinateConverter.appKitRect(fromQuartzRect: CGRect(origin: point, size: dimensions),
-                                                   primaryHeightInPoints: height)
+        let quartzFrame = CGRect(origin: point, size: dimensions)
+        let frame = CoordinateConverter.appKitRect(fromQuartzRect: quartzFrame, primaryHeightInPoints: height)
         guard Self.framesMatch(frame, candidate.frame) else { return nil }
+        application = app
+        self.quartzFrame = quartzFrame
         window = focusedWindow
         deadline = ProcessInfo.processInfo.systemUptime + 0.18
         if let element: AXUIElement = Self.attribute(app, kAXFocusedUIElementAttribute),
@@ -37,15 +41,38 @@ struct WindowAccessibility {
 
     var title: String? { string(window, kAXTitleAttribute) }
 
-    var focusedChain: [AXUIElement] {
+    var focusedChain: [AXUIElement] { focusedChain(limit: 12) }
+
+    func focusedChain(limit: Int) -> [AXUIElement] {
+        let result = ancestorChain(from: focus, limit: limit)
+        if let last = result.last, CFEqual(last, window) { return result }
+        return result + [window]
+    }
+
+    /// `point` uses Quartz/AX global points, with the primary display's top-left as its origin.
+    func hitChain(at point: CGPoint) -> [AXUIElement] {
+        guard quartzFrame.contains(point), withinDeadline else { return [] }
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(application, Float(point.x), Float(point.y), &hit) == .success,
+              let hit else { return [] }
+        if withinDeadline, let owner: AXUIElement = Self.attribute(hit, kAXWindowAttribute) {
+            guard CFEqual(owner, window) else { return [] }
+            return ancestorChain(from: hit, limit: 28, stopAtWebArea: true)
+        }
+        let result = ancestorChain(from: hit, limit: 28)
+        if let last = result.last, CFEqual(last, window) { return result }
+        return []
+    }
+
+    private func ancestorChain(from first: AXUIElement?, limit: Int, stopAtWebArea: Bool = false) -> [AXUIElement] {
         var result: [AXUIElement] = []
-        var element = focus
-        while let current = element, result.count < 12, withinDeadline {
+        var element = first
+        while let current = element, result.count < limit, withinDeadline {
             result.append(current)
-            if CFEqual(current, window) { return result }
+            if CFEqual(current, window) || (stopAtWebArea && role(current) == Self.webAreaRole) { break }
             element = Self.attribute(current, kAXParentAttribute)
         }
-        return result + [window]
+        return result
     }
 
     var document: String? {
@@ -72,6 +99,18 @@ struct WindowAccessibility {
     }
 
     func role(_ element: AXUIElement) -> String? { string(element, kAXRoleAttribute) }
+
+    func pageMarkers(_ element: AXUIElement) -> [String] {
+        guard withinDeadline else { return [] }
+        let names = ["AXDOMClassList", "AXDOMIdentifier", kAXIdentifierAttribute] as CFArray
+        var values: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, names, [], &values) == .success,
+              let values = values as? [Any] else { return [] }
+        return values.flatMap { value -> [String] in
+            if let classes = value as? [String] { return classes }
+            return (value as? String)?.split(whereSeparator: \.isWhitespace).map(String.init) ?? []
+        }
+    }
 
     func children(_ element: AXUIElement, _ attribute: String = kAXChildrenAttribute, limit: Int = 20) -> [AXUIElement] {
         guard withinDeadline else { return [] }

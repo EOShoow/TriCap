@@ -8,7 +8,8 @@ import TriCapKit
 
 /// Version strings surfaced in the UI and the about pane.
 public enum TriCapVersion {
-    public static let app = "0.2.0"
+    public static let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        ?? "Development"
     public static var libwebpVersion: String { WebPCodec.versionString }
 }
 
@@ -25,6 +26,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
     private var welcomeWindow: NSWindow?
+    private var referenceClipboardPanel: ReferenceClipboardPanel?
+    private let referenceClipboard = ReferenceClipboard(pasteboard: .general)
+    private lazy var referenceShelf = ReferenceDotShelfController(
+        clipboard: referenceClipboard, store: store,
+        onCopy: { [weak self] selection in self?.copyReferenceSelection(selection) == true },
+        onEdit: { [weak self] id in self?.presentReferenceClipboard(focusing: id) }
+    )
     private let editorPresenter = EditorPresenter()
     private let toast = ExportToastPresenter()
     private lazy var pinboard = PinboardController(settingsProvider: { [weak self] in
@@ -43,10 +51,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// session: the gate frees as soon as the clipboard is served, and these finish on their own.
     private let quickSaveQueue = BackgroundSaveQueue()
 
-    /// Consecutive ⌘⌘ presses within a minute add windows to one clipboard, one JSON line each.
-    private var referenceBatch = WindowReferenceBatch()
     private var pendingReference: Task<Void, Never>?
-    private var lastReferenceClipboardCount: Int?
     private var creatingOneDriveLink = false
 
     /// The single gate every capture entry point goes through. It stays occupied for the whole
@@ -66,7 +71,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         installStatusItem()
         registerHotKey()
         registerPinHotKey()
-        DoubleCommandMonitor.shared.onTrigger = { [weak self] in self?.referenceFrontWindow() }
+        DoubleCommandMonitor.shared.onTrigger = { [weak self] in
+            self?.referenceFrontWindow()
+        }
         DoubleCommandMonitor.shared.start()
         pinboard.onCountChanged = { [weak self] in self?.refreshMenu() }
 
@@ -79,6 +86,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if previous.pinHotKey != current.pinHotKey {
                 self.registerPinHotKey(previous: previous.pinHotKey)
+                handled = true
+            }
+            if previous.referenceShelfPlacement != current.referenceShelfPlacement {
+                self.referenceShelf.placementChanged()
                 handled = true
             }
             if !handled { self.refreshMenu() }
@@ -202,6 +213,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         reference.target = self
         reference.image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
         menu.addItem(reference)
+
+        let clipboard = NSMenuItem(title: "Reference Clipboard…",
+                                   action: #selector(showReferenceClipboard), keyEquivalent: "")
+        clipboard.target = self
+        clipboard.image = NSImage(systemSymbolName: "clipboard", accessibilityDescription: nil)
+        menu.addItem(clipboard)
 
         let jsonReference = NSMenuItem(title: "Copy Front Window as JSON",
                                        action: #selector(referenceFrontWindowAsJSON), keyEquivalent: "")
@@ -889,6 +906,26 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Window reference for Claude
 
+    @objc private func showReferenceClipboard() { presentReferenceClipboard(focusing: nil) }
+
+    private func presentReferenceClipboard(focusing itemID: ReferenceClipboard.Item.ID?) {
+        if itemID != nil || referenceClipboardPanel == nil { referenceClipboard.edit(itemID) }
+        if referenceClipboardPanel == nil {
+            referenceClipboardPanel = ReferenceClipboardPanel(clipboard: referenceClipboard) { [weak self] selection in
+                self?.copyReferenceSelection(selection) == true
+            }
+        }
+        referenceClipboardPanel?.makeKeyAndOrderFront(nil)
+    }
+
+    private func copyReferenceSelection(_ selection: ReferenceClipboard.Selection) -> Bool {
+        guard referenceClipboard.copy(selection) else {
+            toast.showNotice("Could not copy the selection. Try again.", systemImage: "clipboard", isWarning: true)
+            return false
+        }
+        return true
+    }
+
     @objc private func referenceFrontWindowFromMenu() { referenceFrontWindow() }
 
     @objc private func referenceFrontWindowAsJSON() { referenceFrontWindow(asJSON: true) }
@@ -899,11 +936,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             toast.showNotice("Copy a Feishu message link, ID, or Codex chat link first.", systemImage: "link", isWarning: true)
             return
         }
-        pasteboard.clearContents()
         let text = WindowReferenceMarkdown.clipboardText(for: [WindowReferenceMarkdown.object(reference)])
-        if pasteboard.setString(text, forType: .string) {
-            toast.showNotice("Copied the app link reference. Paste it into Claude or Codex.", systemImage: "link", isWarning: false)
-        }
+        let title = reference.name ?? (reference.kind == .codex ? "Codex Chat" : "Feishu Link")
+        guard let itemID = referenceClipboard.add(title: title, text: text), let all = referenceClipboard.all else { return }
+        _ = copyReferenceSelection(all)
+        referenceShelf.showCapture(itemID)
     }
 
     /// A separate, explicit upload action: ordinary ⌘⌘ remains a local window/web reference.
@@ -945,56 +982,59 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Command-Command copies window metadata and the supported object's reference.
+    /// Takes a front-window snapshot immediately and collects the resolved reference in gesture order.
     private func referenceFrontWindow(asJSON: Bool = false) {
+        let mouse = NSEvent.mouseLocation
+        let pointer = NSScreen.screens.first.map {
+            CoordinateConverter.flipY(point: mouse, primaryHeightInPoints: $0.frame.height)
+        }
         // Read the front app before anything can activate TriCap. Opening TriCap's own menu does
         // not, so the menu command sees the same front app as the gesture.
         let front = NSWorkspace.shared.frontmostApplication
         let frontPID = front?.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : front?.processIdentifier
         let pasteboard = NSPasteboard.general
         let clipboardCount = pasteboard.changeCount
+        let generation = referenceClipboard.generation
         guard let window = WindowReferenceSurvey.frontWindow(frontmostProcessID: frontPID,
                                                              ownBundleID: Bundle.main.bundleIdentifier) else {
             toast.showNotice("No window in front. Click a window, then press ⌘ twice.", systemImage: "macwindow", isWarning: true)
             return
         }
-        let snapshot = WindowObjectReader.read(window)
+        let snapshot = WindowObjectReader.read(window, pointerLocation: pointer)
         let previous = pendingReference
 
         pendingReference = Task { @MainActor in
             let object = await snapshot.resolve()
             await previous?.value
-            guard pasteboard.changeCount == clipboardCount || pasteboard.changeCount == lastReferenceClipboardCount else { return }
             guard let reference = WindowReference(
                 window: snapshot.window, sourceHost: ProcessInfo.processInfo.hostName, url: snapshot.url, object: object
-            ) else { return }
-            let outcome: WindowReferenceBatch.Outcome
-            let text: String
-            if asJSON {
-                guard let json = try? reference.json() else { return }
-                outcome = .started
-                text = json
-            } else {
-                outcome = referenceBatch.add(reference, at: Date(), changeCount: pasteboard.changeCount)
-                text = referenceBatch.markdown()
+            ) else {
+                toast.showNotice("Could not read this window’s identity.", systemImage: "macwindow", isWarning: true)
+                return
             }
-            pasteboard.clearContents()
-            if pasteboard.setString(text, forType: .string) {
-                if !asJSON { referenceBatch.didWrite(changeCount: pasteboard.changeCount) }
-                lastReferenceClipboardCount = pasteboard.changeCount
-                let count = referenceBatch.references.count
-                let detail = reference.url != nil ? " with page URL" : ""
-                var message = switch outcome {
-                case .started: "Copied “\(reference.displayName)”\(detail) — paste in Claude or Codex."
-                case .appended: "Added “\(reference.displayName)” — \(count) windows copied, paste in Claude."
-                case .alreadyIncluded: "“\(reference.displayName)” is already copied — \(count) windows, paste in Claude."
+            if asJSON {
+                guard pasteboard.changeCount == clipboardCount || referenceClipboard.ownsPasteboard else { return }
+                guard let json = try? reference.json() else {
+                    toast.showNotice("Could not encode the window as JSON.", systemImage: "clipboard", isWarning: true)
+                    return
                 }
-                if snapshot.automationDenied {
-                    message += " Allow TriCap in Privacy & Security → Automation for more detail."
+                pasteboard.clearContents()
+                guard pasteboard.setString(json, forType: .string) else {
+                    toast.showNotice("Could not copy the window as JSON.", systemImage: "clipboard", isWarning: true)
+                    return
                 }
-                toast.showNotice(message, systemImage: "link", isWarning: false)
             } else {
-                toast.showNotice("Could not copy the window. Try again.", systemImage: "exclamationmark.triangle", isWarning: true)
+                guard let capture = referenceClipboard.collect(reference, generation: generation, atChangeCount: clipboardCount)
+                else { return }
+                referenceShelf.showCapture(capture.itemID)
+                if capture.pasteboardWriteFailed {
+                    toast.showNotice("Could not copy the collected references.", systemImage: "clipboard", isWarning: true)
+                    return
+                }
+            }
+            if snapshot.automationDenied {
+                toast.showNotice("Allow TriCap in Privacy & Security → Automation for more window detail.",
+                                 systemImage: "exclamationmark.triangle", isWarning: true)
             }
         }
     }

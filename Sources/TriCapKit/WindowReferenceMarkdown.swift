@@ -4,11 +4,19 @@ import Foundation
 /// App metadata is treated as literal Markdown text.
 public enum WindowReferenceMarkdown {
     public static func clipboardText(for references: [String]) -> String {
-        references.map { reference in
-            let endsInQuote = reference.split(separator: "\n").last?.hasPrefix("> ") == true
-            let closingBreak = endsInQuote ? "\n\n" : "\n"
-            return "{\n\(reference)\(closingBreak)}\n"
-        }.joined(separator: "\n")
+        let blocks = references.map { reference in
+            // A blank line after a list or quote keeps the closing brace outside that Markdown block.
+            reference.contains(where: \.isNewline) ? "{\(reference)\n\n}" : "{\(reference)}"
+        }
+        return joinClipboardBlocks(blocks)
+    }
+
+    static func joinClipboardBlocks(_ blocks: [String]) -> String {
+        let compact = blocks.allSatisfy {
+            $0.first == "{" && $0.last == "}" && !$0.contains(where: \.isNewline)
+        }
+        let text = blocks.joined(separator: compact ? "\n" : "\n\n")
+        return text.isEmpty || text.hasSuffix("\n") ? text : text + "\n"
     }
 
     public static func window(_ reference: WindowReference) -> String {
@@ -17,6 +25,19 @@ public enum WindowReferenceMarkdown {
         let title = singleLine(object?.name) ?? singleLine(reference.windowTitle)
         let link = usableLink(object?.url) ?? reference.url
         let location = windowLocation(reference)
+
+        if let mail = object?.mail {
+            let heading = literalList(["飞书邮箱", singleLine(mail.subject)].compactMap { $0 })
+            let sender = singleLine(mail.sender).map { "发件人 \($0)" }
+            let time = singleLine(mail.sentAt).map { "时间 \($0)" }
+            let details = literalList([sender, time].compactMap { $0 })
+            return [heading, details, location].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+
+        if let approval = object?.approval {
+            return (approvalFields(approval, attachment: object?.attachment, url: link) + [location])
+                .joined(separator: " · ")
+        }
 
         if let link {
             let label = linkTitle(title, app: app, url: link)
@@ -32,7 +53,7 @@ public enum WindowReferenceMarkdown {
                 ?? remote.transport.rawValue.uppercased()
             var heading = remoteTitle + [session]
             if let window = singleLine(remote.windowId) { heading.append("远端窗口 \(window)") }
-            return literalList(heading) + "\n" + location
+            return literalList(heading) + " · " + location
         }
 
         let heading = literalList([app, title].compactMap { $0 })
@@ -41,6 +62,9 @@ public enum WindowReferenceMarkdown {
 
     public static func object(_ reference: WindowObjectReference) -> String {
         let link = usableLink(reference.url)
+        if let approval = reference.approval {
+            return approvalFields(approval, attachment: reference.attachment, url: link).joined(separator: " · ")
+        }
         let isMessage = reference.messageId != nil || link?.contains("/client/message/") == true
         let fallback = reference.kind == .codex ? "Codex 聊天" : (isMessage ? "飞书消息" : "飞书引用")
         let title = singleLine(reference.name) ?? fallback
@@ -48,9 +72,17 @@ public enum WindowReferenceMarkdown {
         return render([heading], object: reference, url: link)
     }
 
+    private static func approvalFields(_ approval: FeishuApprovalReference, attachment: String?, url: String?) -> [String] {
+        let label = ["飞书审批", singleLine(approval.title)].compactMap { $0 }.joined(separator: " · ")
+        let title = url.map { hyperlink(label, url: $0) } ?? escape(label)
+        return [title, singleLine(approval.serial).map { "编号 \(code($0))" },
+                singleLine(attachment).map { "附件 \(code($0))" }].compactMap { $0 }
+    }
+
     private static func render(_ heading: [String], object: WindowObjectReference?, url: String?) -> String {
-        guard let object else { return heading.joined(separator: "\n") }
-        var lines = heading
+        guard let object else { return heading.joined(separator: " · ") }
+        var fields = heading
+        var blocks: [String] = []
         let linked = WindowObjectRules.appLink(url)
         let identifiers = [
             ("群", object.chatId, linked?.chatId), ("消息", object.messageId, linked?.messageId),
@@ -60,34 +92,38 @@ public enum WindowReferenceMarkdown {
             guard let value = singleLine(value), value != linkedValue else { return nil }
             return "\(label) \(code(value))"
         }
-        if !details.isEmpty { lines.append(details.joined(separator: " · ")) }
+        fields.append(contentsOf: details)
+        if let attachment = singleLine(object.attachment) { fields.append("附件 \(code(attachment))") }
 
         let selectedPaths = object.paths?.compactMap(WindowObjectRules.filePath) ?? []
         let currentPath = WindowObjectRules.filePath(object.path)
         let workspace = WindowObjectRules.filePath(object.workspace)
         if let workspace, workspace != currentPath, !selectedPaths.contains(workspace) {
-            lines.append("工作区 \(code(workspace))")
+            fields.append("工作区 \(code(workspace))")
         }
         if let currentPath, !selectedPaths.isEmpty, !selectedPaths.contains(currentPath),
            !selectedPaths.allSatisfy({ URL(fileURLWithPath: $0).deletingLastPathComponent().path == currentPath }) {
-            lines.append("目录 \(code(currentPath))")
+            fields.append("目录 \(code(currentPath))")
         }
         let paths = selectedPaths.isEmpty ? [currentPath].compactMap { $0 } : selectedPaths
-        if paths.count > 1 { lines.append("") }
-        for path in paths {
+        let fileReferences = paths.map { path in
             var value = code(path)
             if let line = object.line, path == object.path {
                 value += " 第 \(line) 行"
                 if let end = object.endLine, end > line { value += "至第 \(end) 行" }
             }
-            lines.append(paths.count > 1 ? "- \(value)" : value)
+            return value
+        }
+        if fileReferences.count > 1 {
+            blocks.append(fileReferences.map { "- \($0)" }.joined(separator: "\n"))
+        } else {
+            fields.append(contentsOf: fileReferences)
         }
         if let selection = WindowReference.visibleText(object.selectedText) {
-            let quote = selection.components(separatedBy: .newlines).map { "> \(escape($0))" }
-            lines.append("")
-            lines.append(contentsOf: quote)
+            let quote = selection.components(separatedBy: .newlines).map { "> \(escape($0, escapeBraces: false))" }
+            blocks.append(quote.joined(separator: "\n"))
         }
-        return lines.joined(separator: "\n")
+        return ([fields.joined(separator: " · ")] + blocks).joined(separator: "\n\n")
     }
 
     private static func windowLocation(_ reference: WindowReference) -> String {
@@ -104,7 +140,7 @@ public enum WindowReferenceMarkdown {
 
     private static func literalList(_ parts: [String]) -> String {
         var seen: Set<String> = []
-        return parts.filter { seen.insert($0).inserted }.map(escape).joined(separator: " · ")
+        return parts.filter { seen.insert($0).inserted }.map { escape($0) }.joined(separator: " · ")
     }
 
     private static func linkTitle(_ title: String?, app: String, url: String) -> String {
@@ -134,8 +170,9 @@ public enum WindowReferenceMarkdown {
         return "[\(escape(label))](\(address))"
     }
 
-    private static func escape(_ text: String) -> String {
-        let markdown: Set<Character> = ["\\", "[", "]", "`", "*", "_", "~", "<", ">", "&", "#", "|"]
+    private static func escape(_ text: String, escapeBraces: Bool = true) -> String {
+        var markdown: Set<Character> = ["\\", "[", "]", "`", "*", "_", "~", "<", ">", "&", "#", "|"]
+        if escapeBraces { markdown.formUnion(["{", "}"]) }
         return text.reduce(into: "") { result, character in
             if markdown.contains(character) { result.append("\\") }
             result.append(character)

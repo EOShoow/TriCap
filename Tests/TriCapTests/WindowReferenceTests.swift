@@ -266,4 +266,46 @@ struct WindowReferenceBatchTests {
         #expect(batch.references.map(\.windowID) == [1, 2])
         #expect(batch.references.first?.windowTitle == "Doc — Saved")
     }
+
+    @Test("Different mails and a window-only fallback keep separate blocks in the same window")
+    func keepsMailReferences() throws {
+        let candidate = window(id: 7, pid: 20, bundle: "com.electron.lark", title: "飞书")
+        var first = WindowObjectReference(kind: .feishu)
+        first.mail = FeishuMailReference(subject: "Sample [A]", sender: "Test Sender", sentAt: "04:51")
+        var second = WindowObjectReference(kind: .feishu)
+        second.mail = FeishuMailReference(subject: "Sample B")
+        let a = try #require(WindowReference(window: candidate, sourceHost: "TestMac", object: first))
+        let b = try #require(WindowReference(window: candidate, sourceHost: "TestMac", object: second))
+        let fallback = try #require(WindowReference(window: candidate, sourceHost: "TestMac"))
+
+        var batch = WindowReferenceBatch()
+        #expect(batch.add(a, at: start, changeCount: 10) == .started)
+        batch.didWrite(changeCount: 11)
+        #expect(batch.add(b, at: start, changeCount: 11) == .appended)
+        batch.didWrite(changeCount: 12)
+        #expect(batch.add(fallback, at: start, changeCount: 12) == .appended)
+        batch.didWrite(changeCount: 13)
+        #expect(batch.add(fallback, at: start, changeCount: 13) == .alreadyIncluded)
+        #expect(batch.references == [a, b, fallback])
+        let markdown = batch.markdown()
+        #expect(markdown.contains(#"飞书邮箱 · Sample \[A\]"#))
+        #expect(markdown.contains("发件人 Test Sender · 时间 04:51"))
+        #expect(markdown.contains("飞书邮箱 · Sample B · 窗口 `7`"))
+        #expect(markdown.split(separator: "\n").count == 3)
+        #expect((try a.json()).contains(#""mail":{"sender":"Test Sender","sentAt":"04:51","subject":"Sample [A]"}"#))
+        #expect(a.displayName == "Sample [A]")
+    }
+
+    @Test("Copies with identical mail headers cannot replace one another without a mail ID")
+    func retainsIdenticalMailHeaders() throws {
+        let candidate = window(id: 7, pid: 20, bundle: "com.electron.lark", title: "飞书")
+        var object = WindowObjectReference(kind: .feishu)
+        object.mail = FeishuMailReference(subject: "Repeated subject")
+        let mail = try #require(WindowReference(window: candidate, object: object))
+        var batch = WindowReferenceBatch()
+        batch.add(mail, at: start, changeCount: 10)
+        batch.didWrite(changeCount: 11)
+        #expect(batch.add(mail, at: start, changeCount: 11) == .appended)
+        #expect(batch.references == [mail, mail])
+    }
 }

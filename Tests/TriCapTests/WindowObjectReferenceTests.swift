@@ -21,6 +21,28 @@ import TriCapKit
                 == "00000000-0000-4000-8000-000000000001")
     }
 
+    @Test func acceptsFeishuApprovalRoutesAndExpandedPageTypesWithStrictOrigins() throws {
+        for domain in ["feishu.cn", "larksuite.com", "larkoffice.com"] {
+            let sidePage = "https://approval.\(domain)/desktop/web/sidebar/detail#/task-detail/FIX-17?from=fixture"
+            let reference = try #require(WindowObjectRules.appLink(sidePage))
+            #expect(reference.url == sidePage)
+            #expect(reference.approval == FeishuApprovalReference())
+        }
+        for path in ["desktop", "approval", "file", "minutes", "mindnotes", "slides"] {
+            #expect(WindowObjectRules.appLink("https://fixture.feishu.cn/\(path)/Sample") != nil)
+        }
+        #expect(WindowObjectRules.appLink("https://fixture.feishu.cn/approval/demo")?.approval != nil)
+        #expect(WindowObjectRules.appLink("https://fixture.feishu.cn/open/approval/demo")?.approval != nil)
+        #expect(WindowObjectRules.appLink("https://fixture.feishu.cn/desktop/example#/task-detail/FIX-17")?.approval != nil)
+        #expect(WindowObjectRules.appLink("https://fixture.feishu.cn/docs/example#/task-detail/FIX-17") == nil)
+        #expect(WindowObjectRules.appLink("https://fixture.feishu.cn/desktop/example?route=/task-detail/FIX-17")?.approval == nil)
+        for rejected in ["http://approval.feishu.cn/desktop/example", "https://approval.feishu.cn.evil.example/desktop/example",
+                         "https://fixture:credential@approval.feishu.cn/desktop/example",
+                         "https://approval.feishu.cn:8080/desktop/example"] {
+            #expect(WindowObjectRules.appLink(rejected) == nil)
+        }
+    }
+
     @Test func groupLookupRequiresUniqueExactNameAndCompleteResults() {
         let first = #"{"chat_id":"oc_123","name":"Design Group"}"#
         let second = #"{"chat_id":"oc_456","name":"Design Group"}"#

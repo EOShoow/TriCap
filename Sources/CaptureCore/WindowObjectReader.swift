@@ -26,7 +26,8 @@ public enum WindowObjectReader {
         }
     }
 
-    public static func read(_ candidate: WindowCandidate) -> Snapshot {
+    /// `pointerLocation` is the position at the shortcut in AX global top-left coordinates.
+    public static func read(_ candidate: WindowCandidate, pointerLocation: CGPoint? = nil) -> Snapshot {
         let ax = WindowAccessibility(candidate: candidate)
         let window = withWindowTitle(candidate, candidate.title ?? ax?.title)
         let bundleID = window.bundleIdentifier ?? ""
@@ -42,7 +43,7 @@ public enum WindowObjectReader {
             object = WindowObjectReference(kind: .wechat)
             object?.name = WindowObjectRules.label(window.title)
         case "com.electron.lark", "com.bytedance.ee.lark":
-            (object, exactFeishuGroup) = feishu(window, ax)
+            (object, exactFeishuGroup) = feishu(window, ax, pointerLocation: pointerLocation)
         case "com.apple.finder":
             let selection = FinderWindowSelection.read(for: window)
             object = WindowObjectReference(kind: .finder)
@@ -84,22 +85,41 @@ public enum WindowObjectReader {
                         stackingIndex: window.stackingIndex)
     }
 
-    private static func feishu(_ window: WindowCandidate, _ ax: WindowAccessibility?) -> (WindowObjectReference, String?) {
+    private static func feishu(_ window: WindowCandidate, _ ax: WindowAccessibility?,
+                               pointerLocation: CGPoint?) -> (WindowObjectReference, String?) {
         var result = WindowObjectReference(kind: .feishu)
         result.name = WindowObjectRules.label(window.title)
         guard let ax else { return (result, nil) }
-        for element in ax.focusedChain {
+
+        let tree = FeishuPenetrationReader.Tree<AXUIElement>(
+            children: { ax.children($0, limit: 16) }, role: ax.role,
+            url: { ax.string($0, kAXURLAttribute) }, title: { ax.string($0, kAXTitleAttribute) },
+            text: { ax.string($0, kAXValueAttribute) ?? ax.string($0, kAXTitleAttribute) },
+            markers: ax.pageMarkers, same: { CFEqual($0, $1) }
+        )
+        let hit = pointerLocation.map(ax.hitChain(at:)) ?? []
+        let conversation: [AXUIElement]
+        switch FeishuPenetrationReader.read(in: ax.window, at: hit, focused: { ax.focusedChain(limit: 24) }, tree: tree) {
+        case .page(let page):
+            return (page, nil)
+        case .mail(let area):
+            result.mail = FeishuMailReader.read(area, in: ax)
+            return (result, nil)
+        case .conversation(let chain):
+            conversation = chain
+        }
+        for element in conversation {
             let identifier = ax.string(element, kAXIdentifierAttribute)
             result.chatId = result.chatId ?? WindowObjectRules.feishuID(identifier, prefix: "oc_")
             result.messageId = result.messageId ?? WindowObjectRules.feishuID(identifier, prefix: "om_")
-            result.url = result.url ?? feishuLink(ax.string(element, kAXURLAttribute))
+            result.url = result.url ?? feishuConversationLink(ax.string(element, kAXURLAttribute))
+                ?? feishuConversationLink(ax.string(element, kAXDocumentAttribute))
             let labels = [ax.string(element, kAXTitleAttribute), ax.string(element, kAXDescriptionAttribute)]
             if labels.contains(where: { $0?.replacingOccurrences(of: " ", with: "").lowercased() == "群id" }),
                let id = WindowObjectRules.feishuID(ax.string(element, kAXValueAttribute), prefix: "oc_") {
                 result.chatId = id
             }
         }
-        result.url = result.url ?? feishuLink(ax.document)
         if let link = WindowObjectRules.appLink(result.url), link.kind == .feishu {
             result.chatId = result.chatId ?? link.chatId
             result.messageId = result.messageId ?? link.messageId
@@ -137,9 +157,10 @@ public enum WindowObjectReader {
         }
     }
 
-    static func feishuLink(_ raw: String?) -> String? {
-        guard let link = WindowObjectRules.appLink(raw), link.kind == .feishu else { return nil }
-        return link.url
+    private static func feishuConversationLink(_ raw: String?) -> String? {
+        guard let link = WindowObjectRules.appLink(raw), link.kind == .feishu, link.approval == nil, let url = link.url,
+              URLComponents(string: url)?.path.hasPrefix("/client/") == true else { return nil }
+        return url
     }
 
     private static func codex(_ window: WindowCandidate, _ ax: WindowAccessibility?) -> WindowObjectReference {

@@ -71,6 +71,7 @@ public struct WindowReference: Equatable, Sendable {
 
     /// A short label for the confirmation toast.
     public var displayName: String {
+        if let subject = object?.mail?.subject { return subject }
         let app = applicationName ?? bundleIdentifier
         guard let title = windowTitle, !title.isEmpty, title != app else { return app }
         return "\(title) — \(app)"

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Lets several ⌘⌘ presses build one clipboard of window references in the user's copy order.
+/// Lets several ⌘⌘ presses build one clipboard of references in the user's copy order.
 ///
 /// A press continues the current batch only while that batch is still what the clipboard holds
 /// (nobody copied anything since) and the previous press was recent. macOS cannot say whether the
@@ -12,7 +12,7 @@ public struct WindowReferenceBatch: Sendable {
     public enum Outcome: Equatable, Sendable {
         /// The clipboard now holds only this window.
         case started
-        /// The window was added after the ones already copied.
+        /// The reference was added after the ones already copied.
         case appended
         /// The window was already in the batch; its entry was refreshed in place.
         case alreadyIncluded
@@ -34,7 +34,10 @@ public struct WindowReferenceBatch: Sendable {
             references = [reference]
             return .started
         }
-        if let index = references.firstIndex(where: {
+        // The mail view exposes a subject and header, but no message ID. Keep each
+        // mail copy so that two messages with identical headers cannot overwrite one another.
+        if reference.object?.mail == nil, let index = references.firstIndex(where: {
+            $0.object?.mail == nil &&
             $0.windowID == reference.windowID && $0.processID == reference.processID
         }) {
             references[index] = reference
@@ -49,7 +52,7 @@ public struct WindowReferenceBatch: Sendable {
         writtenChangeCount = changeCount
     }
 
-    /// One JSON object per line, in the order the windows were referenced.
+    /// One JSON object per line, in the order the references were copied.
     public func text() throws -> String {
         try references.map { try $0.json() }.joined(separator: "\n")
     }

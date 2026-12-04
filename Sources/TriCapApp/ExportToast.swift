@@ -75,11 +75,7 @@ final class ExportToastPresenter {
         panel.orderFrontRegardless()
         window = panel
 
-        let timer = Timer(timeInterval: Self.visibleDuration, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.dismiss() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        dismissTimer = timer
+        scheduleDismissal(of: panel, after: Self.visibleDuration)
 
         TriCapLog.app.info("export toast: \(summary.fileName, privacy: .public) — \(summary.clipboardDescription ?? "nothing copied", privacy: .public)")
     }
@@ -110,7 +106,8 @@ final class ExportToastPresenter {
             rootView: NoticeView(
                 message: notice.message,
                 systemImage: notice.systemImage,
-                isWarning: notice.isWarning
+                isWarning: notice.isWarning,
+                onEditReference: nil
             )
         )
         hosting.frame = NSRect(x: 0, y: 0, width: Self.width, height: 1)
@@ -121,8 +118,15 @@ final class ExportToastPresenter {
         panel.orderFrontRegardless()
         window = panel
 
-        let timer = Timer(timeInterval: 3, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.dismiss() }
+        scheduleDismissal(of: panel, after: 3)
+    }
+
+    private func scheduleDismissal(of panel: NSWindow, after delay: TimeInterval) {
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self, weak panel] _ in
+            Task { @MainActor in
+                guard let self, let panel, self.window === panel else { return }
+                self.dismiss()
+            }
         }
         RunLoop.main.add(timer, forMode: .common)
         dismissTimer = timer
@@ -285,13 +289,25 @@ struct ExportToastPreview: View {
     }
 }
 
-/// A transient one-line message with no artefact behind it.
-private struct NoticeView: View {
+/// A transient notice, optionally clickable across the whole card.
+struct NoticeView: View {
     let message: String
     let systemImage: String
     let isWarning: Bool
+    let onEditReference: (() -> Void)?
 
+    @ViewBuilder
     var body: some View {
+        if let onEditReference {
+            Button(action: onEditReference) { content }
+                .buttonStyle(.plain)
+                .help("Open Reference Clipboard")
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
         HStack(spacing: 9) {
             Image(systemName: systemImage)
                 .foregroundStyle(isWarning ? Color.orange : Color.accentColor)
@@ -299,6 +315,12 @@ private struct NoticeView: View {
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
+            if onEditReference != nil {
+                Text("Edit…")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .fixedSize()
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
@@ -307,5 +329,6 @@ private struct NoticeView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08))
         )
+        .contentShape(Rectangle())
     }
 }

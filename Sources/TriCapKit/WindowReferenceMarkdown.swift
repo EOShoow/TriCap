@@ -85,6 +85,7 @@ public enum WindowReferenceMarkdown {
         var blocks: [String] = []
         let linked = WindowObjectRules.appLink(url)
         let identifiers = [
+            ("会话", object.conversationId, nil),
             ("群", object.chatId, linked?.chatId), ("消息", object.messageId, linked?.messageId),
             ("聊天", object.threadId, linked?.threadId)
         ]

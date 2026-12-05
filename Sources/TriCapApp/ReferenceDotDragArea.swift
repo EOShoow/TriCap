@@ -185,6 +185,10 @@ final class ReferenceDotDragSource: NSView, NSDraggingSource {
         let copy = menu.addItem(withTitle: "复制此条", action: #selector(copyItem), keyEquivalent: "")
         copy.target = self
         copy.isEnabled = clipboard.selection(for: itemID) != nil
+        if clipboard.sessionID(for: itemID) != nil {
+            let copyID = menu.addItem(withTitle: "复制会话 ID", action: #selector(copySessionID), keyEquivalent: "")
+            copyID.target = self
+        }
         menu.addItem(withTitle: "编辑…", action: #selector(editItem), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "移除", action: #selector(removeItem), keyEquivalent: "").target = self
@@ -194,6 +198,15 @@ final class ReferenceDotDragSource: NSView, NSDraggingSource {
 
     @objc private func copyItem() {
         if let itemID, let selection = clipboard.selection(for: itemID) { onCopy(selection) }
+    }
+
+    @objc private func copySessionID() {
+        guard let itemID else { return }
+        if clipboard.copySessionID(for: itemID) {
+            onNotice("已复制会话 ID", false)
+        } else {
+            onNotice("复制会话 ID 失败", true)
+        }
     }
 
     @objc private func editItem() { if let itemID { onEdit(itemID) } }

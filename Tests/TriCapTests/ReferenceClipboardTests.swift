@@ -393,6 +393,43 @@ import TriCapKit
         }
     }
 
+    @Test func distinctSessionsInTheSameWindowKeepSeparateDotsAndSupportCopySessionID() throws {
+        try withPasteboard { clipboard, board in
+            var agy1 = WindowObjectReference(kind: .antigravity)
+            agy1.name = "会话 A"
+            agy1.conversationId = "e5c0a6a9-6265-4057-8538-e33ec52be219"
+            var agy2 = WindowObjectReference(kind: .antigravity)
+            agy2.name = "会话 B"
+            agy2.conversationId = "b41cdbb1-9d48-49e4-8932-a972c4f09062"
+
+            var feishu1 = WindowObjectReference(kind: .feishu)
+            feishu1.name = "研发群 A"
+            feishu1.chatId = "oc_group_a"
+            var feishu2 = WindowObjectReference(kind: .feishu)
+            feishu2.name = "研发群 B"
+            feishu2.chatId = "oc_group_b"
+
+            let cap1 = try #require(collect(window(10, pid: 100, title: "A", object: agy1), into: clipboard, using: board))
+            let cap2 = try #require(collect(window(10, pid: 100, title: "B", object: agy2), into: clipboard, using: board))
+            // Repeating session A updates in place rather than appending a third dot
+            let cap1Again = try #require(collect(window(10, pid: 100, title: "A updated", object: agy1), into: clipboard, using: board))
+            #expect(cap1Again.itemID == cap1.itemID)
+            #expect(cap1.itemID != cap2.itemID)
+
+            let f1 = try #require(collect(window(20, pid: 200, title: "飞书", object: feishu1), into: clipboard, using: board))
+            let f2 = try #require(collect(window(20, pid: 200, title: "飞书", object: feishu2), into: clipboard, using: board))
+            #expect(f1.itemID != f2.itemID)
+            #expect(clipboard.items.count == 4)
+
+            #expect(clipboard.sessionID(for: cap1.itemID) == "e5c0a6a9-6265-4057-8538-e33ec52be219")
+            #expect(clipboard.sessionID(for: f2.itemID) == "oc_group_b")
+            #expect(clipboard.copySessionID(for: cap1.itemID))
+            #expect(board.string(forType: .string) == "e5c0a6a9-6265-4057-8538-e33ec52be219")
+            #expect(clipboard.copySessionID(for: f2.itemID))
+            #expect(board.string(forType: .string) == "oc_group_b")
+        }
+    }
+
     private let shelf = CGRect(x: 50, y: 50, width: 180, height: 50)
     private let outsideShelf = CGPoint(x: 500, y: 500)
 

@@ -13,6 +13,7 @@ public struct WindowObjectReference: Equatable, Sendable, Encodable {
     public var path: String?
     public var workspace: String?
     public var threadId: String?
+    public var conversationId: String?
     public var chatId: String?
     public var messageId: String?
     public var mail: FeishuMailReference?
@@ -24,6 +25,13 @@ public struct WindowObjectReference: Equatable, Sendable, Encodable {
     public var remote: RemoteWindowReference?
 
     public init(kind: Kind) { self.kind = kind }
+
+    /// The primary session identifier across Antigravity, Codex, and Feishu chats.
+    public var sessionID: String? {
+        WindowReference.visibleText(conversationId)
+            ?? WindowReference.visibleText(threadId)
+            ?? WindowReference.visibleText(chatId)
+    }
 
     public func json() throws -> String {
         let encoder = JSONEncoder()
@@ -149,6 +157,61 @@ public enum WindowObjectRules {
                   char.isASCII && (char.isLetter || char.isNumber || char == "_")
               }) else { return nil }
         return raw
+    }
+
+    /// Extracts an Antigravity conversation UUID from its local AXWebArea URL (`https://127.0.0.1:<port>/c/<uuid>`).
+    public static func antigravityConversationID(from rawURL: String?) -> String? {
+        guard let rawURL, (1...4096).contains(rawURL.utf8.count),
+              let parts = URLComponents(string: rawURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = parts.host?.lowercased(), ["127.0.0.1", "localhost", "::1"].contains(host),
+              parts.user == nil, parts.password == nil else { return nil }
+        let segments = parts.path.split(separator: "/", omittingEmptySubsequences: true)
+        guard segments.count == 2, segments[0] == "c", let uuid = UUID(uuidString: String(segments[1])) else {
+            return nil
+        }
+        return uuid.uuidString.lowercased()
+    }
+
+    public static func cleanAntigravityTitle(_ raw: String?) -> String? {
+        guard var title = label(raw) else { return nil }
+        for suffix in [" - Antigravity", " — Antigravity"] where title.hasSuffix(suffix) {
+            if let shortened = label(String(title.dropLast(suffix.count))) { title = shortened }
+        }
+        return title
+    }
+
+    /// Matches a window or toolbar title against `(id, title)` candidates only when the result is unique.
+    /// Supports exact match first, then unique prefix match when the visible title ends with `...` or `…`.
+    public static func uniqueSessionID(
+        matchingWindowTitle rawTitle: String?,
+        in candidates: [(id: String, title: String)]
+    ) -> (id: String, title: String)? {
+        guard let target = label(rawTitle) else { return nil }
+        var normalized: [(id: String, title: String)] = []
+        normalized.reserveCapacity(candidates.count)
+        for item in candidates {
+            guard let id = label(item.id, limit: 128), let title = label(item.title) else { continue }
+            normalized.append((id: id, title: title))
+        }
+        let exact = normalized.filter { $0.title == target }
+        let exactIDs = Set(exact.map(\.id))
+        if exactIDs.count == 1, let match = exact.first { return match }
+        if exactIDs.count > 1 { return nil }
+
+        let truncatedPrefix: String?
+        if target.hasSuffix("...") {
+            truncatedPrefix = label(String(target.dropLast(3)))
+        } else if target.hasSuffix("…") {
+            truncatedPrefix = label(String(target.dropLast(1)))
+        } else {
+            truncatedPrefix = nil
+        }
+        guard let prefix = truncatedPrefix, prefix.count >= 4 else { return nil }
+        let prefixed = normalized.filter { $0.title.hasPrefix(prefix) }
+        let prefixedIDs = Set(prefixed.map(\.id))
+        guard prefixedIDs.count == 1, let match = prefixed.first else { return nil }
+        return match
     }
 
     /// A fuzzy search is only useful when all results were read and one joined group exactly matches.

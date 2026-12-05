@@ -8,6 +8,7 @@ public final class ReferenceClipboard {
     fileprivate struct WindowIdentity: Equatable {
         let windowID: UInt32
         let processID: Int32
+        let sessionID: String?
         let feishuTarget: FeishuTarget?
     }
 
@@ -22,6 +23,7 @@ public final class ReferenceClipboard {
         public fileprivate(set) var title: String
         public fileprivate(set) var summary: String
         public fileprivate(set) var text: String
+        public fileprivate(set) var sessionID: String? = nil
         fileprivate var revision = UUID()
         fileprivate let window: WindowIdentity?
     }
@@ -99,13 +101,14 @@ public final class ReferenceClipboard {
             details = [app, "窗口 \(reference.windowID)"]
         }
         let summary = details.compactMap { $0 }.joined(separator: " · ")
+        let sessionID = object?.sessionID
         let target = object.flatMap { object -> FeishuTarget? in
             guard object.kind == .feishu, object.url != nil || object.approval != nil || attachment != nil else { return nil }
             return FeishuTarget(url: object.url, serial: object.approval?.serial, attachment: attachment)
         }
         // The mail header does not expose a stable message ID.
         let identity = mail == nil ? WindowIdentity(windowID: reference.windowID, processID: reference.processID,
-                                                    feishuTarget: target) : nil
+                                                    sessionID: sessionID, feishuTarget: target) : nil
         let text = WindowReferenceMarkdown.clipboardText(for: [WindowReferenceMarkdown.window(reference)])
             .trimmingCharacters(in: .newlines)
 
@@ -114,10 +117,11 @@ public final class ReferenceClipboard {
             items[index].title = title
             items[index].summary = summary
             items[index].text = text
+            items[index].sessionID = sessionID
             items[index].revision = UUID()
             id = items[index].id
         } else {
-            id = append(Item(title: title, summary: summary, text: text, window: identity))
+            id = append(Item(title: title, summary: summary, text: text, sessionID: sessionID, window: identity))
         }
         return Capture(itemID: id, pasteboardWriteFailed: !syncAll(authorizedChangeCount: atChangeCount))
     }
@@ -195,6 +199,16 @@ public final class ReferenceClipboard {
 
     public func selection(for id: Item.ID) -> Selection? {
         makeSelection(items.filter { $0.id == id })
+    }
+
+    public func sessionID(for id: Item.ID) -> String? {
+        items.first(where: { $0.id == id })?.sessionID
+    }
+
+    @discardableResult
+    public func copySessionID(for id: Item.ID) -> Bool {
+        guard let pasteboard, let value = sessionID(for: id) else { return false }
+        return write(value, to: pasteboard)
     }
 
     /// The handle follows the current selection, while an unhighlighted dot lifts only itself.

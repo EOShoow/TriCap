@@ -19,8 +19,30 @@ public enum WindowObjectReader {
                 let fallback = object
                 return await RemoteWindowContext.read(pid: remotePID, fallback: fallback)
             }
-            if let editorApp, let editor = await EditorWindowContext.read(app: editorApp) { return editor }
-            guard var result = object, result.chatId == nil, let exactFeishuGroup else { return object }
+            var resolved = object
+            if let editorApp, var editor = await EditorWindowContext.read(app: editorApp) {
+                if editor.conversationId == nil { editor.conversationId = resolved?.conversationId }
+                if editor.name == nil { editor.name = resolved?.name }
+                resolved = editor
+            }
+            if var result = resolved, result.kind == .antigravity, result.conversationId == nil {
+                if let match = await SessionIDLookup.antigravityConversation(windowTitle: result.name ?? window.title) {
+                    result.conversationId = match.id
+                    result.name = match.title
+                    return result
+                }
+                return result
+            }
+            if var result = resolved, result.kind == .codex, result.threadId == nil {
+                if let match = await SessionIDLookup.codexThreadID(title: result.name ?? window.title,
+                                                                   workspacePath: result.workspace) {
+                    result.threadId = match.id
+                    result.name = match.title
+                    return result
+                }
+                return result
+            }
+            guard var result = resolved, result.chatId == nil, let exactFeishuGroup else { return resolved }
             result.chatId = await FeishuGroupLookup.id(exactName: exactFeishuGroup)
             return result
         }
@@ -54,9 +76,12 @@ public enum WindowObjectReader {
             object = nas(window, ax)
         case "com.openai.codex", "com.openai.chat":
             object = codex(window, ax)
-        case "com.google.antigravity", "com.google.antigravity-ide", "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders":
-            editorApp = bundleID == "com.google.antigravity-ide" ? "com.google.antigravity" : bundleID
-            object = WindowObjectReference(kind: bundleID == "com.google.antigravity" ? .antigravity : .editor)
+        case "com.google.antigravity", "com.google.antigravity-ide":
+            editorApp = "com.google.antigravity"
+            object = antigravity(window, ax, pointerLocation: pointerLocation)
+        case "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders":
+            editorApp = bundleID
+            object = WindowObjectReference(kind: .editor)
             object?.name = WindowObjectRules.label(window.title)
             object?.path = WindowObjectRules.filePath(ax?.document)
         case "local.xjgh.monitor-vnc", "local.xjgh.monitor-vnc.rdp", "com.tigervnc.tigervnc":
@@ -134,7 +159,7 @@ public enum WindowObjectReader {
 
     private static func feishuSelectedGroup(_ ax: WindowAccessibility) -> (String?, String?)? {
         let conversationLists: Set<String> = ["会话列表", "消息列表", "聊天列表", "chat list", "conversation list"]
-        return ax.firstDescendant(limit: 120) { element in
+        return ax.firstDescendant(limit: 250) { element in
             guard let role = ax.role(element) else { return nil }
             let title = ax.string(element, kAXTitleAttribute) ?? ax.string(element, kAXDescriptionAttribute)
             if [kAXTextFieldRole, kAXStaticTextRole].contains(role),
@@ -163,9 +188,40 @@ public enum WindowObjectReader {
         return url
     }
 
+    private static func antigravity(_ window: WindowCandidate, _ ax: WindowAccessibility?,
+                                    pointerLocation: CGPoint?) -> WindowObjectReference {
+        var result = WindowObjectReference(kind: .antigravity)
+        result.name = WindowObjectRules.cleanAntigravityTitle(window.title) ?? WindowObjectRules.label(window.title)
+        result.path = WindowObjectRules.filePath(ax?.document)
+        guard let ax else { return result }
+
+        func extract(from element: AXUIElement) -> (id: String, title: String?)? {
+            guard ax.role(element) == "AXWebArea",
+                  let id = WindowObjectRules.antigravityConversationID(from: ax.string(element, kAXURLAttribute)) else {
+                return nil
+            }
+            return (id, WindowObjectRules.cleanAntigravityTitle(ax.string(element, kAXTitleAttribute)))
+        }
+
+        let priorityChains = (pointerLocation.map(ax.hitChain(at:)) ?? []) + ax.focusedChain(limit: 24)
+        for element in priorityChains {
+            if let hit = extract(from: element) {
+                result.conversationId = hit.id
+                result.name = hit.title ?? result.name
+                return result
+            }
+        }
+        if let found = ax.firstDescendant(limit: 200, matching: extract) {
+            result.conversationId = found.id
+            result.name = found.title ?? result.name
+        }
+        return result
+    }
+
     private static func codex(_ window: WindowCandidate, _ ax: WindowAccessibility?) -> WindowObjectReference {
         var result = WindowObjectReference(kind: .codex)
         result.name = WindowObjectRules.label(window.title)
+        result.workspace = WindowObjectRules.filePath(window.title)
         guard let ax else { return result }
         for element in ax.focusedChain {
             let directURL = ax.string(element, kAXDocumentAttribute) ?? ax.string(element, kAXURLAttribute)
@@ -174,7 +230,33 @@ public enum WindowObjectReader {
             result.url = link.url
             return result
         }
+        if let toolbarTitle = codexToolbarTitle(ax) {
+            result.name = toolbarTitle
+        }
         return result
+    }
+
+    private static func codexToolbarTitle(_ ax: WindowAccessibility) -> String? {
+        let toolbarNames: Set<String> = ["聊天工具栏", "chat toolbar"]
+        return ax.firstDescendant(limit: 160) { element in
+            guard ax.role(element) == kAXToolbarRole,
+                  let title = ax.string(element, kAXTitleAttribute) ?? ax.string(element, kAXDescriptionAttribute),
+                  toolbarNames.contains(title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) else {
+                return nil
+            }
+            var queue = ax.children(element, limit: 20)
+            var index = 0
+            while index < queue.count, index < 40 {
+                let node = queue[index]
+                if ax.role(node) == kAXStaticTextRole,
+                   let text = WindowObjectRules.label(ax.string(node, kAXValueAttribute) ?? ax.string(node, kAXTitleAttribute)) {
+                    return text
+                }
+                if queue.count < 40 { queue += ax.children(node, limit: min(10, 40 - queue.count)) }
+                index += 1
+            }
+            return nil
+        }
     }
 
     private static func nas(_ window: WindowCandidate, _ ax: WindowAccessibility?) -> WindowObjectReference {

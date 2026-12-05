@@ -136,6 +136,25 @@ import TriCapKit
         #expect(text.hasSuffix("\n\n- `/work/my notes.md`\n- `/work/{todo}.txt`\n\n}\n"))
     }
 
+    @Test func antigravityAndCodexSessionIDsAppearOnOneLineAndInJSON() throws {
+        var agy = WindowObjectReference(kind: .antigravity)
+        agy.name = "20261205 Copying Tricap Session IDs"
+        agy.conversationId = "e5c0a6a9-6265-4057-8538-e33ec52be219"
+        let agyRef = try makeReference(app: "Antigravity", bundle: "com.google.antigravity", object: agy)
+        let agyLine = WindowReferenceMarkdown.window(agyRef)
+        #expect(agyLine.contains("会话 `e5c0a6a9-6265-4057-8538-e33ec52be219`"))
+        #expect(!agyLine.contains("\n"))
+        #expect(try agyRef.json().contains(#""conversationId":"e5c0a6a9-6265-4057-8538-e33ec52be219""#))
+
+        var codex = WindowObjectReference(kind: .codex)
+        codex.name = "计算坦克世界圣诞箱子收益"
+        codex.threadId = "01a2450a-303b-7822-a962-c46ff882e5d5"
+        let codexRef = try makeReference(app: "ChatGPT", bundle: "com.openai.codex", object: codex)
+        let codexLine = WindowReferenceMarkdown.window(codexRef)
+        #expect(codexLine.contains("聊天 `01a2450a-303b-7822-a962-c46ff882e5d5`"))
+        #expect(!codexLine.contains("\n"))
+    }
+
     private func makeReference(app: String, bundle: String, title: String? = nil,
                                url: String? = nil, object: WindowObjectReference? = nil) throws -> WindowReference {
         let window = WindowCandidate(id: 31752, frame: .zero, bundleIdentifier: bundle, title: title,

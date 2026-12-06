@@ -13,10 +13,15 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate, NSMenuDeleg
     private let isEditorVisible: () -> Bool
     private var panel: ReferenceDotShelfPanel?
     private var preview: NSPanel?
+    private var captureBanner: NSPanel?
     private var positioning = false
     private var savePosition: Task<Void, Never>?
     private var settleBump: Task<Void, Never>?
+    private var settlePulse: Task<Void, Never>?
+    private var bannerDismissTask: Task<Void, Never>?
     private var idleDismissTask: Task<Void, Never>?
+    private var fadeGeneration: UInt64 = 0
+    private var bannerGeneration: UInt64 = 0
     private var activeInteractionCount = 0
 
     private var hasActiveInteraction: Bool {
@@ -43,8 +48,9 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate, NSMenuDeleg
 
     func showCapture(_ id: ReferenceClipboard.Item.ID) {
         presentation.capture = .init(itemID: id)
-        updateShelf(raise: true)
-        bump()
+        updateShelf(raise: true, forCapture: true)
+        playCaptureFeedback(for: id)
+        showCaptureBanner(for: id)
         refreshIdleDismiss()
     }
 
@@ -94,14 +100,106 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate, NSMenuDeleg
     }
 
     private func bump() {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         settleBump?.cancel()
-        withAnimation(.easeOut(duration: 0.10)) { presentation.scale = 1.025 }
-        settleBump = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(105))
-            guard !Task.isCancelled, let self else { return }
-            withAnimation(.easeInOut(duration: 0.14)) { self.presentation.scale = 1 }
+        if reduceMotion {
+            presentation.borderGlow = 0.65
+            settleBump = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(320))
+                guard !Task.isCancelled, let self else { return }
+                self.presentation.borderGlow = 0
+            }
+            return
         }
+        withAnimation(.spring(response: 0.16, dampingFraction: 0.58)) {
+            presentation.scale = 1.035
+            presentation.borderGlow = 0.65
+        }
+        settleBump = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(130))
+            guard !Task.isCancelled, let self else { return }
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.72)) {
+                self.presentation.scale = 1
+            }
+            withAnimation(.easeOut(duration: 0.28)) {
+                self.presentation.borderGlow = 0
+            }
+        }
+    }
+
+    private func playCaptureFeedback(for id: ReferenceClipboard.Item.ID) {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        settleBump?.cancel()
+        settlePulse?.cancel()
+
+        presentation.pulsingID = id
+        presentation.rippleProgress = 0
+
+        if reduceMotion {
+            presentation.dotPopScale = 1
+            presentation.scale = 1
+            presentation.borderGlow = 1
+            presentation.badgeFlash = 1
+            settlePulse = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(650))
+                guard !Task.isCancelled, let self else { return }
+                self.presentation.borderGlow = 0
+                self.presentation.badgeFlash = 0
+                self.presentation.pulsingID = nil
+            }
+            return
+        }
+
+        presentation.dotPopScale = 0.4
+        withAnimation(.spring(response: 0.18, dampingFraction: 0.52)) {
+            presentation.scale = 1.055
+            presentation.dotPopScale = 1.38
+            presentation.badgeFlash = 1
+        }
+        withAnimation(.easeOut(duration: 0.12)) {
+            presentation.borderGlow = 1
+        }
+        withAnimation(.easeOut(duration: 0.55)) {
+            presentation.rippleProgress = 1
+        }
+
+        settleBump = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(165))
+            guard !Task.isCancelled, let self else { return }
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.66)) {
+                self.presentation.scale = 1
+                self.presentation.dotPopScale = 1
+            }
+            try? await Task.sleep(for: .milliseconds(80))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.45)) {
+                self.presentation.borderGlow = 0
+                self.presentation.badgeFlash = 0
+            }
+        }
+
+        settlePulse = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(760))
+            guard !Task.isCancelled, let self else { return }
+            withAnimation(.easeOut(duration: 0.24)) {
+                if self.presentation.pulsingID == id {
+                    self.presentation.pulsingID = nil
+                }
+            }
+        }
+    }
+
+    private func resetPresentation() {
+        settleBump?.cancel()
+        settleBump = nil
+        settlePulse?.cancel()
+        settlePulse = nil
+        presentation.scale = 1
+        presentation.dotPopScale = 1
+        presentation.rippleProgress = 0
+        presentation.borderGlow = 0
+        presentation.badgeFlash = 0
+        presentation.pulsingID = nil
     }
 
     private func observeItems() {
@@ -115,26 +213,88 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate, NSMenuDeleg
         }
     }
 
-    private func updateShelf(raise: Bool = false) {
+    private func updateShelf(raise: Bool = false, forCapture: Bool = false) {
         guard !clipboard.items.isEmpty else {
             idleDismissTask?.cancel()
             idleDismissTask = nil
             hidePreview()
-            settleBump?.cancel()
-            presentation.scale = 1
-            panel?.orderOut(nil)
+            hideCaptureBanner(animated: false)
+            fadeOutShelf()
             return
         }
+        fadeGeneration &+= 1
         let size = ReferenceDotShelfLayout(count: clipboard.items.count).windowSize
         let panel = panel ?? makePanel(size: size)
-        if !panel.isVisible || (panel.frame.size != size && savePosition == nil) {
+        let wasVisible = panel.isVisible
+        if !wasVisible || (panel.frame.size != size && savePosition == nil) {
             movePanel(panel, to: shelfFrame(size: size))
         }
         if let id = presentation.hoveredID, !clipboard.items.contains(where: { $0.id == id }) {
             hidePreview()
         }
-        if raise || !panel.isVisible { panel.orderFrontRegardless() }
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if !wasVisible {
+            if reduceMotion {
+                panel.alphaValue = 1
+                panel.orderFrontRegardless()
+            } else {
+                panel.alphaValue = 0
+                if !forCapture { presentation.scale = 0.94 }
+                panel.orderFrontRegardless()
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.18
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    panel.animator().alphaValue = 1
+                }
+                if !forCapture {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.74)) {
+                        presentation.scale = 1
+                    }
+                }
+            }
+        } else {
+            if panel.alphaValue < 1 {
+                if reduceMotion {
+                    panel.alphaValue = 1
+                } else {
+                    NSAnimationContext.runAnimationGroup { ctx in
+                        ctx.duration = 0.12
+                        panel.animator().alphaValue = 1
+                    }
+                }
+            }
+            if raise { panel.orderFrontRegardless() }
+        }
         refreshIdleDismiss()
+    }
+
+    private func fadeOutShelf() {
+        fadeGeneration &+= 1
+        let gen = fadeGeneration
+        guard let panel, panel.isVisible else {
+            panel?.orderOut(nil)
+            panel?.alphaValue = 1
+            resetPresentation()
+            return
+        }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.orderOut(nil)
+            panel.alphaValue = 1
+            resetPresentation()
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.26
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.fadeGeneration == gen, self.clipboard.items.isEmpty else { return }
+                panel.orderOut(nil)
+                panel.alphaValue = 1
+                self.resetPresentation()
+            }
+        })
     }
 
     private func makePanel(size: CGSize) -> ReferenceDotShelfPanel {
@@ -180,6 +340,7 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate, NSMenuDeleg
     private func movePanel(_ panel: NSPanel, to frame: CGRect, animated: Bool = false) {
         guard panel.frame != frame else { return }
         hidePreview()
+        hideCaptureBanner(animated: false)
         positioning = true
         panel.setFrame(frame, display: true, animate: animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         panel.invalidateShadow()
@@ -221,6 +382,7 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate, NSMenuDeleg
 
     private func trackWindowMove(from origin: CGPoint?) {
         hidePreview()
+        hideCaptureBanner(animated: false)
         idleDismissTask?.cancel()
         idleDismissTask = nil
         clipboard.noteInteraction()
@@ -278,6 +440,7 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate, NSMenuDeleg
         }
         guard let panel, panel.isVisible, source.window === panel,
               let screen = panel.screen, let item = clipboard.items.first(where: { $0.id == id }) else { return }
+        hideCaptureBanner(animated: false)
         presentation.hoveredID = id
         idleDismissTask?.cancel()
         idleDismissTask = nil
@@ -331,6 +494,100 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate, NSMenuDeleg
         guard let preview else { return }
         preview.parent?.removeChildWindow(preview)
         preview.orderOut(nil)
+    }
+
+    private func showCaptureBanner(for id: ReferenceClipboard.Item.ID) {
+        guard presentation.hoveredID == nil,
+              let panel, panel.isVisible,
+              let screen = panel.screen,
+              let item = clipboard.items.first(where: { $0.id == id }) else { return }
+
+        bannerDismissTask?.cancel()
+        bannerDismissTask = nil
+        bannerGeneration &+= 1
+        let gen = bannerGeneration
+
+        let size = ReferenceCaptureBannerView.size
+        let visible = screen.visibleFrame
+        let below = panel.frame.minY - size.height - 2
+        let y = below >= visible.minY ? below : panel.frame.maxY + 2
+        let frame = ReferenceShelfPlacement.clamped(
+            CGRect(x: panel.frame.midX - size.width / 2, y: y, width: size.width, height: size.height),
+            to: visible
+        )
+
+        let banner = captureBanner ?? makeCaptureBanner()
+        let root = ReferenceCaptureBannerView(title: item.title, count: clipboard.items.count)
+        if let hosting = banner.contentView as? NSHostingView<ReferenceCaptureBannerView> {
+            hosting.rootView = root
+        } else {
+            banner.contentView = NSHostingView(rootView: root)
+        }
+        let wasVisible = banner.isVisible
+        banner.setFrame(frame, display: true)
+        if banner.parent == nil { panel.addChildWindow(banner, ordered: .above) }
+
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if !wasVisible && !reduceMotion {
+            banner.alphaValue = 0
+            banner.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.14
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                banner.animator().alphaValue = 1
+            }
+        } else {
+            banner.alphaValue = 1
+            banner.orderFrontRegardless()
+        }
+
+        bannerDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1250))
+            guard !Task.isCancelled, let self, self.bannerGeneration == gen else { return }
+            self.hideCaptureBanner(animated: true)
+        }
+    }
+
+    private func makeCaptureBanner() -> NSPanel {
+        let banner = NSPanel(contentRect: CGRect(origin: .zero, size: ReferenceCaptureBannerView.size),
+                             styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        banner.isFloatingPanel = true
+        banner.level = .floating
+        banner.isOpaque = false
+        banner.backgroundColor = .clear
+        banner.hasShadow = true
+        banner.hidesOnDeactivate = false
+        banner.ignoresMouseEvents = true
+        banner.animationBehavior = .none
+        banner.isReleasedWhenClosed = false
+        self.captureBanner = banner
+        return banner
+    }
+
+    private func hideCaptureBanner(animated: Bool) {
+        bannerDismissTask?.cancel()
+        bannerDismissTask = nil
+        bannerGeneration &+= 1
+        let gen = bannerGeneration
+        guard let banner = captureBanner else { return }
+        if !animated || !banner.isVisible || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            banner.parent?.removeChildWindow(banner)
+            banner.orderOut(nil)
+            banner.alphaValue = 1
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.24
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            banner.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.bannerGeneration == gen else { return }
+                banner.parent?.removeChildWindow(banner)
+                banner.orderOut(nil)
+                banner.alphaValue = 1
+            }
+        })
     }
 
 }

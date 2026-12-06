@@ -12,7 +12,12 @@ final class ReferenceDotShelfPresentation {
 
     var capture: Capture?
     var hoveredID: ReferenceClipboard.Item.ID?
+    var pulsingID: ReferenceClipboard.Item.ID?
     var scale: CGFloat = 1
+    var dotPopScale: CGFloat = 1
+    var rippleProgress: CGFloat = 0
+    var borderGlow: Double = 0
+    var badgeFlash: Double = 0
 }
 
 struct ReferenceDotShelfLayout {
@@ -24,7 +29,7 @@ struct ReferenceDotShelfLayout {
     static let gripWidth: CGFloat = 22
     static let sidePadding: CGFloat = 8
     static let groupSpacing: CGFloat = 7
-    static let bumpInset: CGFloat = 6
+    static let bumpInset: CGFloat = 10
     static let capsuleHeight: CGFloat = 44
     static let overflowWidth: CGFloat = 12
     static let overflowSpacing: CGFloat = 4
@@ -80,11 +85,26 @@ struct ReferenceDotShelfView: View {
         }
         .padding(.horizontal, Layout.sidePadding)
         .frame(height: Layout.capsuleHeight)
-        .background { capsule.fill(Color(nsColor: .controlBackgroundColor)).allowsHitTesting(false) }
+        .background {
+            ZStack {
+                capsule.fill(Color(nsColor: .controlBackgroundColor))
+                if presentation.borderGlow > 0 {
+                    capsule.fill(tint.opacity(0.08 * presentation.borderGlow))
+                }
+            }
+            .allowsHitTesting(false)
+        }
         .overlay {
-            capsule.strokeBorder(.primary.opacity(0.11), lineWidth: 1)
-                .clipShape(capsule)
-                .allowsHitTesting(false)
+            ZStack {
+                capsule.strokeBorder(.primary.opacity(0.11), lineWidth: 1)
+                    .clipShape(capsule)
+                if presentation.borderGlow > 0 {
+                    capsule
+                        .strokeBorder(tint.opacity(0.85 * presentation.borderGlow), lineWidth: 1.8)
+                        .shadow(color: tint.opacity(0.55 * presentation.borderGlow), radius: 6, x: 0, y: 0)
+                }
+            }
+            .allowsHitTesting(false)
         }
         .scaleEffect(presentation.scale)
         .padding(Layout.bumpInset)
@@ -127,10 +147,13 @@ struct ReferenceDotShelfView: View {
                 .foregroundStyle(selected ? tint : Color.primary)
             Text(count, format: .number.grouping(.never))
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(tint)
+                .contentTransition(.numericText(value: Double(count)))
+                .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: count)
+                .foregroundStyle(presentation.badgeFlash > 0.35 ? Color.white : tint)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 2)
-                .background(tint.opacity(0.13), in: Capsule())
+                .background(tint.opacity(0.13 + 0.72 * presentation.badgeFlash), in: Capsule())
+                .scaleEffect(1 + 0.14 * presentation.badgeFlash)
         }
         .fixedSize()
         .frame(width: layout.allWidth, height: Layout.controlHeight)
@@ -173,14 +196,22 @@ struct ReferenceDotShelfView: View {
     private func dot(_ item: ReferenceClipboard.Item) -> some View {
         let isSelected = clipboard.selectedIDs.contains(item.id)
         let isHovered = presentation.hoveredID == item.id
+        let isPulsing = presentation.pulsingID == item.id
         return ZStack {
+            if isPulsing && !reduceMotion {
+                Circle()
+                    .strokeBorder(tint.opacity(0.85 * (1 - presentation.rippleProgress)), lineWidth: 1.8)
+                    .frame(width: 10, height: 10)
+                    .scaleEffect(0.8 + 1.4 * presentation.rippleProgress)
+            }
             Circle()
                 .strokeBorder(tint.opacity(isHovered ? 0.75 : 0.38), lineWidth: 1.2)
                 .frame(width: 18, height: 18)
                 .opacity(isSelected || isHovered ? 1 : 0)
             Circle()
-                .fill(isSelected ? tint : Color.primary.opacity(isHovered ? 0.43 : 0.29))
+                .fill(isSelected || isPulsing ? tint : Color.primary.opacity(isHovered ? 0.43 : 0.29))
                 .frame(width: 10, height: 10)
+                .scaleEffect(isPulsing ? presentation.dotPopScale : 1)
         }
         .frame(width: Layout.dotWidth, height: Layout.controlHeight)
         .accessibilityHidden(true)
@@ -253,5 +284,38 @@ struct ReferenceDotPreview: View {
         .frame(width: Self.size.width, height: Self.size.height, alignment: .leading)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.11)) }
+    }
+}
+
+struct ReferenceCaptureBannerView: View {
+    static let size = CGSize(width: 270, height: 34)
+    let title: String
+    let count: Int
+    private var tint: Color { Color(nsColor: .controlAccentColor) }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(tint)
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            Text("#\(count)")
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(tint)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(tint.opacity(0.13), in: Capsule())
+        }
+        .padding(.horizontal, 10)
+        .frame(width: Self.size.width, height: Self.size.height, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(tint.opacity(0.38), lineWidth: 1)
+        }
     }
 }

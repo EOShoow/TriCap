@@ -428,6 +428,37 @@ import TriCapKit
         }
     }
 
+    @Test func distinctBrowserTabsAndUnresolvedSessionTitlesKeepSeparateDotsInSameWindow() throws {
+        try withPasteboard { clipboard, board in
+            var tab1 = WindowObjectReference(kind: .browser)
+            tab1.url = "https://100.119.136.36:59109/c/11111111-1111-1111-1111-111111111111"
+            var tab2 = WindowObjectReference(kind: .browser)
+            tab2.url = "https://100.119.136.36:59109/c/22222222-2222-2222-2222-222222222222"
+
+            let b1 = try #require(collect(window(30, pid: 300, title: "Tab 1", object: tab1), into: clipboard, using: board))
+            let b2 = try #require(collect(window(30, pid: 300, title: "Tab 2", object: tab2), into: clipboard, using: board))
+            let b1Again = try #require(collect(window(30, pid: 300, title: "Tab 1 refreshed", object: tab1), into: clipboard, using: board))
+            #expect(b1.itemID != b2.itemID)
+            #expect(b1Again.itemID == b1.itemID)
+
+            var agyNoID1 = WindowObjectReference(kind: .antigravity)
+            agyNoID1.name = "Session Alpha"
+            var agyNoID2 = WindowObjectReference(kind: .antigravity)
+            agyNoID2.name = "Session Beta"
+            let s1 = try #require(collect(window(40, pid: 400, title: "Session Alpha", object: agyNoID1), into: clipboard, using: board))
+            let s2 = try #require(collect(window(40, pid: 400, title: "Session Beta", object: agyNoID2), into: clipboard, using: board))
+            #expect(s1.itemID != s2.itemID)
+
+            // Upgrading an unresolved session dot once its sessionID resolves updates in place instead of duplicating.
+            var agyResolved1 = agyNoID1
+            agyResolved1.conversationId = "d5a3e230-9803-4431-926b-86bd6904ad86"
+            let s1Upgraded = try #require(collect(window(40, pid: 400, title: "Session Alpha", object: agyResolved1), into: clipboard, using: board))
+            #expect(s1Upgraded.itemID == s1.itemID)
+            #expect(clipboard.sessionID(for: s1.itemID) == "d5a3e230-9803-4431-926b-86bd6904ad86")
+            #expect(clipboard.items.count == 4)
+        }
+    }
+
     @Test func startsFreshBatchAfterPasteWithoutClearingCurrentPasteboard() {
         withPasteboard { clipboard, board in
             let start: TimeInterval = 1_000

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Optional metadata about the item visible in a window when the user copies its reference.
@@ -159,18 +160,92 @@ public enum WindowObjectRules {
         return raw
     }
 
-    /// Extracts an Antigravity conversation UUID from its local AXWebArea URL (`https://127.0.0.1:<port>/c/<uuid>`).
-    public static func antigravityConversationID(from rawURL: String?) -> String? {
+    public struct AntigravityWebAreaCandidate: Equatable, Sendable {
+        public let conversationID: String
+        public let title: String?
+        public let frame: CGRect?
+        public let isPriority: Bool
+        public let order: Int
+
+        public init(conversationID: String, title: String? = nil, frame: CGRect? = nil,
+                    isPriority: Bool = false, order: Int = 0) {
+            self.conversationID = conversationID
+            self.title = title
+            self.frame = frame
+            self.isPriority = isPriority
+            self.order = order
+        }
+
+        var isVisible: Bool {
+            guard let frame else { return true }
+            return frame.width > 10 && frame.height > 10
+        }
+
+        var area: CGFloat {
+            guard let frame else { return 0 }
+            return max(0, frame.width) * max(0, frame.height)
+        }
+    }
+
+    /// Extracts an Antigravity conversation UUID from its local AXWebArea URL (`https://127.0.0.1:<port>/c/<uuid>`),
+    /// or optionally from a private/LAN/Tailscale browser URL carrying `?project=<uuid>`.
+    public static func antigravityConversationID(from rawURL: String?, allowPrivateHostWithProject: Bool = false) -> String? {
         guard let rawURL, (1...4096).contains(rawURL.utf8.count),
               let parts = URLComponents(string: rawURL.trimmingCharacters(in: .whitespacesAndNewlines)),
               let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
-              let host = parts.host?.lowercased(), ["127.0.0.1", "localhost", "::1"].contains(host),
+              let host = parts.host?.lowercased(),
               parts.user == nil, parts.password == nil else { return nil }
+        let bareHost = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let isLoopback = ["127.0.0.1", "localhost", "::1"].contains(bareHost)
+        if !isLoopback {
+            guard allowPrivateHostWithProject,
+                  isPrivateOrLocalHost(host),
+                  let project = parts.queryItems?.first(where: { $0.name == "project" })?.value,
+                  UUID(uuidString: project) != nil else {
+                return nil
+            }
+        }
         let segments = parts.path.split(separator: "/", omittingEmptySubsequences: true)
         guard segments.count == 2, segments[0] == "c", let uuid = UUID(uuidString: String(segments[1])) else {
             return nil
         }
         return uuid.uuidString.lowercased()
+    }
+
+    private static func isPrivateOrLocalHost(_ host: String) -> Bool {
+        let stripped = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        guard !stripped.isEmpty else { return false }
+
+        var ipv4 = in_addr()
+        if inet_pton(AF_INET, stripped, &ipv4) == 1 {
+            let value = UInt32(bigEndian: ipv4.s_addr)
+            let b0 = (value >> 24) & 0xFF
+            let b1 = (value >> 16) & 0xFF
+            switch (b0, b1) {
+            case (10, _), (192, 168): return true
+            case (172, 16...31): return true
+            case (100, 64...127): return true
+            default: return false
+            }
+        }
+
+        var ipv6 = in6_addr()
+        if inet_pton(AF_INET6, stripped, &ipv6) == 1 {
+            let bytes = withUnsafeBytes(of: &ipv6) { Array($0) }
+            // ULA fc00::/7 (includes Tailscale fd7a:115c:a1e0::/48) or link-local fe80::/10
+            let isULA = (bytes[0] & 0xFE) == 0xFC
+            let isLinkLocal = bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80
+            return isULA || isLinkLocal
+        }
+
+        // Reject malformed bracketed/colon strings that aren't valid IPv6 literals.
+        guard !host.contains("["), !host.contains("]"), !host.contains(":") else { return false }
+        if host.hasSuffix(".local") { return host.count > 6 }
+        // Single-label LAN / Tailscale MagicDNS hostname (e.g. eoshow-mini).
+        if !host.contains(".") {
+            return host.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        }
+        return false
     }
 
     public static func cleanAntigravityTitle(_ raw: String?) -> String? {
@@ -179,6 +254,117 @@ public enum WindowObjectRules {
             if let shortened = label(String(title.dropLast(suffix.count))) { title = shortened }
         }
         return title
+    }
+
+    /// Returns normalized Antigravity title candidates for database lookup, ordered from most specific to workspace-stripped.
+    public static func antigravityTitleCandidates(from raw: String?) -> [String] {
+        guard let cleaned = cleanAntigravityTitle(raw), cleaned.lowercased() != "antigravity" else { return [] }
+        var result = [cleaned]
+        if let stripped = workspaceStrippedAntigravityTitle(cleaned), !result.contains(stripped) {
+            result.append(stripped)
+        }
+        return result
+    }
+
+    private static func workspaceStrippedAntigravityTitle(_ cleaned: String) -> String? {
+        guard let separatorRange = cleaned.range(of: " - ", options: .backwards) else { return nil }
+        let prefix = String(cleaned[..<separatorRange.lowerBound])
+        guard let stripped = label(prefix), stripped.count >= 2 else { return nil }
+        return stripped
+    }
+
+    /// Selects the active Antigravity conversation AXWebArea among multiple tabs/panes.
+    /// Accepts a tier only when matching candidates map to a single unique conversation ID;
+    /// returns `nil` on ambiguity or title conflict so DB lookup by `windowTitle` can resolve it safely.
+    public static func selectAntigravityWebArea(
+        candidates: [AntigravityWebAreaCandidate],
+        windowTitle: String?,
+        scanComplete: Bool = true
+    ) -> AntigravityWebAreaCandidate? {
+        guard !candidates.isEmpty else { return nil }
+        let visible = candidates.filter(\.isVisible)
+        let pool = visible.isEmpty ? candidates : visible
+
+        let cleanedWindow = cleanAntigravityTitle(windowTitle)
+        let specificWindowTitle = (cleanedWindow?.lowercased() == "antigravity") ? nil : cleanedWindow
+
+        func best(_ items: [AntigravityWebAreaCandidate]) -> AntigravityWebAreaCandidate? {
+            items.max { lhs, rhs in
+                if lhs.isPriority != rhs.isPriority { return !lhs.isPriority && rhs.isPriority }
+                if lhs.area != rhs.area { return lhs.area < rhs.area }
+                return lhs.order < rhs.order
+            }
+        }
+
+        func uniqueIDBest(_ items: [AntigravityWebAreaCandidate]) -> (found: AntigravityWebAreaCandidate?, ambiguous: Bool) {
+            let ids = Set(items.map(\.conversationID))
+            if ids.count == 1 { return (best(items), false) }
+            return (nil, ids.count > 1)
+        }
+
+        if let target = specificWindowTitle {
+            // Tier 1: exact match on full cleaned title (no workspace stripping)
+            let fullExact = pool.filter { cleanAntigravityTitle($0.title) == target }
+            let t1 = uniqueIDBest(fullExact)
+            if let hit = t1.found, scanComplete || hit.isPriority { return hit }
+            if t1.ambiguous { return nil }
+
+            // If the AX scan was truncated/timed out, do not infer uniqueness on fuzzy tiers.
+            guard scanComplete else { return nil }
+
+            // Tier 2: exact match after stripping trailing " - <workspace>" on ONE side only
+            // (never match "Plan - Alpha" against "Plan - Beta" by stripping both sides).
+            let targetStripped = workspaceStrippedAntigravityTitle(target)
+            let strippedExact = pool.filter { candidate in
+                guard let cFull = cleanAntigravityTitle(candidate.title) else { return false }
+                let cStripped = workspaceStrippedAntigravityTitle(cFull)
+                if let cStripped, cStripped == target { return true }
+                if let targetStripped, cFull == targetStripped { return true }
+                return false
+            }
+            let t2 = uniqueIDBest(strippedExact)
+            if let hit = t2.found { return hit }
+            if t2.ambiguous { return nil }
+
+            // Tier 3: truncated prefix match ("..." or "…")
+            let prefixMatches = pool.filter { titleMatchesPrefix($0.title, target: target) }
+            let t3 = uniqueIDBest(prefixMatches)
+            if let hit = t3.found { return hit }
+            return nil
+        }
+
+        // Window title is absent or generic ("Antigravity"): never guess a non-priority cached web area;
+        // check all priority candidates BEFORE size filtering so a conflicting zero-size focus/pointer hit is never silently dropped.
+        let allPriority = candidates.filter(\.isPriority)
+        let allPriorityResult = uniqueIDBest(allPriority)
+        guard !allPriorityResult.ambiguous, allPriorityResult.found != nil else { return nil }
+        return uniqueIDBest(pool.filter(\.isPriority)).found
+    }
+
+    private static func titleMatchesPrefix(_ candidateRaw: String?, target: String) -> Bool {
+        let candidateTitles = antigravityTitleCandidates(from: candidateRaw)
+        guard !candidateTitles.isEmpty else { return false }
+        let targetCandidates = antigravityTitleCandidates(from: target)
+        for c in candidateTitles {
+            for t in targetCandidates {
+                if let prefix = truncatedTitlePrefix(of: t), c.hasPrefix(prefix) { return true }
+                if let prefix = truncatedTitlePrefix(of: c), t.hasPrefix(prefix) { return true }
+            }
+        }
+        return false
+    }
+
+    private static func truncatedTitlePrefix(of title: String) -> String? {
+        let raw: String?
+        if title.hasSuffix("...") {
+            raw = label(String(title.dropLast(3)))
+        } else if title.hasSuffix("…") {
+            raw = label(String(title.dropLast(1)))
+        } else {
+            raw = nil
+        }
+        guard let prefix = raw, prefix.count >= 4 else { return nil }
+        return prefix
     }
 
     /// Matches a window or toolbar title against `(id, title)` candidates only when the result is unique.

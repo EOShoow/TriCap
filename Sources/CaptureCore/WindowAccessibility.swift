@@ -120,6 +120,16 @@ struct WindowAccessibility {
         return elements
     }
 
+    func frame(of element: AXUIElement) -> CGRect? {
+        guard withinDeadline,
+              let position: AXValue = Self.attribute(element, kAXPositionAttribute),
+              let size: AXValue = Self.attribute(element, kAXSizeAttribute) else { return nil }
+        var point = CGPoint.zero
+        var dimensions = CGSize.zero
+        guard AXValueGetValue(position, .cgPoint, &point), AXValueGetValue(size, .cgSize, &dimensions) else { return nil }
+        return CGRect(origin: point, size: dimensions)
+    }
+
     func firstDescendant<T>(limit: Int, matching predicate: (AXUIElement) -> T?) -> T? {
         var queue = [window]
         var index = 0
@@ -130,6 +140,43 @@ struct WindowAccessibility {
             index += 1
         }
         return nil
+    }
+
+    private func childrenWithStatus(_ element: AXUIElement, limit: Int) -> (elements: [AXUIElement], failed: Bool) {
+        guard withinDeadline else { return ([], true) }
+        var result: CFArray?
+        let err = AXUIElementCopyAttributeValues(element, kAXChildrenAttribute as CFString, 0, limit, &result)
+        switch err {
+        case .success:
+            return ((result as? [AXUIElement]) ?? [], false)
+        case .attributeUnsupported, .noValue:
+            return ([], false)
+        default:
+            return ([], true)
+        }
+    }
+
+    func descendants<T>(limit: Int, childLimit: Int = 64, matching predicate: (AXUIElement) -> T?) -> (matches: [T], complete: Bool) {
+        var queue = [window]
+        var index = 0
+        var matches: [T] = []
+        var incomplete = false
+        while index < queue.count, withinDeadline {
+            let element = queue[index]
+            if let result = predicate(element) { matches.append(result) }
+            if queue.count < limit {
+                let step = childrenWithStatus(element, limit: min(childLimit, limit - queue.count))
+                if step.failed || (step.elements.count == childLimit && queue.count + step.elements.count < limit) {
+                    incomplete = true
+                }
+                queue += step.elements
+            } else {
+                incomplete = true
+            }
+            index += 1
+        }
+        let complete = !incomplete && index >= queue.count && withinDeadline
+        return (matches, complete)
     }
 
     private var withinDeadline: Bool { ProcessInfo.processInfo.systemUptime < deadline }

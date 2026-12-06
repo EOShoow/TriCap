@@ -12,6 +12,7 @@ public enum WindowObjectReader {
         let object: WindowObjectReference?
         let exactFeishuGroup: String?
         let editorApp: String?
+        let sessionTitle: String?
         let remotePID: pid_t?
 
         public func resolve() async -> WindowObjectReference? {
@@ -25,10 +26,12 @@ public enum WindowObjectReader {
                 if editor.name == nil { editor.name = resolved?.name }
                 resolved = editor
             }
-            if var result = resolved, result.kind == .antigravity, result.conversationId == nil {
-                if let match = await SessionIDLookup.antigravityConversation(windowTitle: result.name ?? window.title) {
+            if var result = resolved, (result.kind == .antigravity || editorApp == "com.google.antigravity"),
+               result.conversationId == nil {
+                let lookupTitle = sessionTitle ?? (result.kind == .antigravity ? result.name : nil) ?? window.title
+                if let match = await SessionIDLookup.antigravityConversation(windowTitle: lookupTitle) {
                     result.conversationId = match.id
-                    result.name = match.title
+                    if result.kind == .antigravity { result.name = match.title }
                     return result
                 }
                 return result
@@ -51,11 +54,15 @@ public enum WindowObjectReader {
     /// `pointerLocation` is the position at the shortcut in AX global top-left coordinates.
     public static func read(_ candidate: WindowCandidate, pointerLocation: CGPoint? = nil) -> Snapshot {
         let ax = WindowAccessibility(candidate: candidate)
-        let window = withWindowTitle(candidate, candidate.title ?? ax?.title)
-        let bundleID = window.bundleIdentifier ?? ""
+        let bundleID = candidate.bundleIdentifier ?? ""
+        let preferAXTitle = ["com.google.antigravity", "com.google.antigravity-ide", "com.openai.codex", "com.openai.chat"]
+            .contains(bundleID)
+        let resolvedTitle = preferAXTitle ? (ax?.title ?? candidate.title) : (candidate.title ?? ax?.title)
+        let window = withWindowTitle(candidate, resolvedTitle)
         var object: WindowObjectReference?
         var exactFeishuGroup: String?
         var editorApp: String?
+        var sessionTitle: String?
         var remotePID: pid_t?
         var page: String?
         var automationDenied = false
@@ -78,6 +85,7 @@ public enum WindowObjectReader {
             object = codex(window, ax)
         case "com.google.antigravity", "com.google.antigravity-ide":
             editorApp = "com.google.antigravity"
+            sessionTitle = WindowObjectRules.cleanAntigravityTitle(window.title)
             object = antigravity(window, ax, pointerLocation: pointerLocation)
         case "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders":
             editorApp = bundleID
@@ -91,16 +99,24 @@ public enum WindowObjectReader {
             let browser = BrowserWindowURL.read(for: window)
             page = browser.url
             automationDenied = browser.permissionDenied
-            if let page {
+            if page != nil || browser.localConversationID != nil {
                 object = WindowObjectReference(kind: .browser)
                 object?.url = page
+                if let conversationID = browser.localConversationID {
+                    object?.conversationId = conversationID
+                    if page == nil {
+                        object?.name = WindowObjectRules.cleanAntigravityTitle(window.title)
+                            ?? WindowObjectRules.label(window.title)
+                    }
+                }
                 // The AX web area must identify the same page. A selected address bar,
                 // password field, or text from a different tab is never used.
-                if BrowserPageReference.webURL(ax?.document) == page { object?.selectedText = ax?.selectedText }
+                if let page, BrowserPageReference.webURL(ax?.document) == page { object?.selectedText = ax?.selectedText }
             }
         }
         return Snapshot(window: window, url: page, automationDenied: automationDenied, object: object,
-                        exactFeishuGroup: exactFeishuGroup, editorApp: editorApp, remotePID: remotePID)
+                        exactFeishuGroup: exactFeishuGroup, editorApp: editorApp, sessionTitle: sessionTitle,
+                        remotePID: remotePID)
     }
 
     private static func withWindowTitle(_ window: WindowCandidate, _ title: String?) -> WindowCandidate {
@@ -195,25 +211,48 @@ public enum WindowObjectReader {
         result.path = WindowObjectRules.filePath(ax?.document)
         guard let ax else { return result }
 
-        func extract(from element: AXUIElement) -> (id: String, title: String?)? {
+        let priorityElements = (pointerLocation.map(ax.hitChain(at:)) ?? []) + ax.focusedChain(limit: 24)
+        var seen: [AXUIElement] = []
+        var candidates: [WindowObjectRules.AntigravityWebAreaCandidate] = []
+
+        func extractCandidate(from element: AXUIElement, isPriority: Bool) -> WindowObjectRules.AntigravityWebAreaCandidate? {
             guard ax.role(element) == "AXWebArea",
+                  !seen.contains(where: { CFEqual($0, element) }),
                   let id = WindowObjectRules.antigravityConversationID(from: ax.string(element, kAXURLAttribute)) else {
                 return nil
             }
-            return (id, WindowObjectRules.cleanAntigravityTitle(ax.string(element, kAXTitleAttribute)))
+            let title = WindowObjectRules.cleanAntigravityTitle(ax.string(element, kAXTitleAttribute))
+            let frame = ax.frame(of: element)
+            if title != nil && frame != nil {
+                seen.append(element)
+            }
+            return .init(
+                conversationID: id,
+                title: title,
+                frame: frame,
+                isPriority: isPriority,
+                order: candidates.count
+            )
         }
 
-        let priorityChains = (pointerLocation.map(ax.hitChain(at:)) ?? []) + ax.focusedChain(limit: 24)
-        for element in priorityChains {
-            if let hit = extract(from: element) {
-                result.conversationId = hit.id
-                result.name = hit.title ?? result.name
-                return result
+        for element in priorityElements {
+            if let candidate = extractCandidate(from: element, isPriority: true) {
+                candidates.append(candidate)
             }
         }
-        if let found = ax.firstDescendant(limit: 200, matching: extract) {
-            result.conversationId = found.id
-            result.name = found.title ?? result.name
+        // Single-pass scan extracts attributes immediately while within the AX deadline.
+        let scan = ax.descendants(limit: 400, childLimit: 64) { element -> WindowObjectRules.AntigravityWebAreaCandidate? in
+            extractCandidate(from: element, isPriority: false)
+        }
+        candidates.append(contentsOf: scan.matches)
+
+        if let selected = WindowObjectRules.selectAntigravityWebArea(
+            candidates: candidates,
+            windowTitle: window.title,
+            scanComplete: scan.complete
+        ) {
+            result.conversationId = selected.conversationID
+            result.name = selected.title ?? result.name
         }
         return result
     }

@@ -48,34 +48,59 @@ enum SessionIDLookup {
 
     // MARK: - Synchronous workers (testable)
 
-    static func lookupAntigravitySync(windowTitle: String?, databaseURL: URL) -> Match? {
-        guard let target = WindowObjectRules.cleanAntigravityTitle(windowTitle),
-              FileManager.default.isReadableFile(atPath: databaseURL.path) else { return nil }
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(databaseURL.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
-              let db else {
-            if let db { sqlite3_close(db) }
-            return nil
-        }
-        defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 150)
+    private enum LookupOutcome {
+        case unique(Match)
+        case ambiguous
+        case none
+        case error(Int32)
+    }
 
-        let exact = queryRows(
+    private enum QueryOutcome {
+        case rows([(id: String, title: String)])
+        case error(Int32)
+    }
+
+    static func lookupAntigravitySync(windowTitle: String?, databaseURL: URL) -> Match? {
+        let targets = WindowObjectRules.antigravityTitleCandidates(from: windowTitle)
+        guard !targets.isEmpty else { return nil }
+        return withReadOnlySQLite(at: databaseURL) { db in
+            for target in targets {
+                switch queryAntigravityTitle(db: db, target: target) {
+                case .unique(let match): return .unique(match)
+                case .ambiguous: return .ambiguous
+                case .error(let code): return .error(code)
+                case .none: continue
+                }
+            }
+            return .none
+        }
+    }
+
+    private static func queryAntigravityTitle(db: OpaquePointer, target: String) -> LookupOutcome {
+        switch queryRows(
             db: db,
             sql: "SELECT conversation_id, title FROM conversation_summaries WHERE title = ?1 LIMIT 2",
             bindings: [target]
-        )
-        if let match = uniqueMatch(for: target, in: exact) { return match }
-        if exact.count > 1 { return nil }
+        ) {
+        case .error(let code): return .error(code)
+        case .rows(let exact):
+            let outcome = classify(target: target, rows: exact)
+            switch outcome {
+            case .unique, .ambiguous: return outcome
+            case .none, .error: break
+            }
+        }
 
-        guard let prefix = truncatedPrefix(of: target) else { return nil }
-        let prefixed = queryRows(
+        guard let prefix = truncatedPrefix(of: target) else { return .none }
+        switch queryRows(
             db: db,
             sql: "SELECT conversation_id, title FROM conversation_summaries WHERE substr(title, 1, ?1) = ?2 LIMIT 2",
-            intPrefixLength: prefix.count,
+            intPrefixLength: prefix.unicodeScalars.count,
             prefix: prefix
-        )
-        return uniqueMatch(for: target, in: prefixed)
+        ) {
+        case .error(let code): return .error(code)
+        case .rows(let prefixed): return classify(target: target, rows: prefixed)
+        }
     }
 
     static func lookupCodexSync(
@@ -86,24 +111,43 @@ enum SessionIDLookup {
     ) -> Match? {
         guard let target = WindowObjectRules.label(rawTitle) else { return nil }
 
-        if let fromIndex = lookupCodexIndex(title: target, indexURL: indexURL) {
-            return fromIndex
+        // Query authoritative SQLite database first (supports `name`, `title`, and `cwd` scoping).
+        let dbOutcome = runReadOnlySQLite(at: databaseURL) { db in
+            if let cwd = WindowObjectRules.filePath(workspacePath) {
+                let scoped = queryCodexThreads(db: db, target: target, cwd: cwd)
+                switch scoped {
+                case .unique, .ambiguous, .error: return scoped
+                case .none: break
+                }
+            }
+            return queryCodexThreads(db: db, target: target, cwd: nil)
         }
-
-        guard FileManager.default.isReadableFile(atPath: databaseURL.path) else { return nil }
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(databaseURL.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
-              let db else {
-            if let db { sqlite3_close(db) }
+        switch dbOutcome {
+        case .unique(let match):
+            return match
+        case .ambiguous:
             return nil
+        case .none, .error:
+            return lookupCodexIndex(title: target, indexURL: indexURL)
+        }
+    }
+
+    private static func withReadOnlySQLite(at databaseURL: URL, body: (OpaquePointer) -> LookupOutcome) -> Match? {
+        if case .unique(let match) = runReadOnlySQLite(at: databaseURL, body: body) { return match }
+        return nil
+    }
+
+    private static func runReadOnlySQLite(at databaseURL: URL, body: (OpaquePointer) -> LookupOutcome) -> LookupOutcome {
+        guard FileManager.default.isReadableFile(atPath: databaseURL.path) else { return .none }
+        var db: OpaquePointer?
+        let openRC = sqlite3_open_v2(databaseURL.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil)
+        guard openRC == SQLITE_OK, let db else {
+            if let db { sqlite3_close(db) }
+            return .error(openRC)
         }
         defer { sqlite3_close(db) }
         sqlite3_busy_timeout(db, 150)
-
-        if let cwd = WindowObjectRules.filePath(workspacePath) {
-            if let match = queryCodexThreads(db: db, target: target, cwd: cwd) { return match }
-        }
-        return queryCodexThreads(db: db, target: target, cwd: nil)
+        return body(db)
     }
 
     private static func lookupCodexIndex(title target: String, indexURL: URL) -> Match? {
@@ -133,34 +177,56 @@ enum SessionIDLookup {
         return Match(id: found.id, title: found.title)
     }
 
-    private static func queryCodexThreads(db: OpaquePointer, target: String, cwd: String?) -> Match? {
-        let exactSQL = cwd == nil
-            ? "SELECT id, title FROM threads WHERE title = ?1 LIMIT 2"
-            : "SELECT id, title FROM threads WHERE cwd = ?1 AND title = ?2 LIMIT 2"
-        let exactBindings = cwd == nil ? [target] : [cwd!, target]
-        let exact = queryRows(db: db, sql: exactSQL, bindings: exactBindings)
-        if let match = uniqueMatch(for: target, in: exact) { return match }
-        if exact.count > 1 { return nil }
+    private static func queryCodexThreads(db: OpaquePointer, target: String, cwd: String?) -> LookupOutcome {
+        let byName = queryCodexColumn(db: db, column: "name", target: target, cwd: cwd)
+        switch byName {
+        case .unique, .ambiguous:
+            return byName
+        case .error(let code) where code != SQLITE_ERROR:
+            // Propagate real I/O or CANTOPEN errors; only fall back to `title` on missing-column SQLITE_ERROR or `.none`.
+            return .error(code)
+        case .none, .error:
+            return queryCodexColumn(db: db, column: "title", target: target, cwd: cwd)
+        }
+    }
 
-        guard let prefix = truncatedPrefix(of: target) else { return nil }
-        let prefixed: [(id: String, title: String)]
+    private static func queryCodexColumn(db: OpaquePointer, column: String, target: String, cwd: String?) -> LookupOutcome {
+        let exactSQL = cwd == nil
+            ? "SELECT id, \(column) FROM threads WHERE \(column) = ?1 LIMIT 2"
+            : "SELECT id, \(column) FROM threads WHERE cwd = ?1 AND \(column) = ?2 LIMIT 2"
+        let exactBindings = cwd == nil ? [target] : [cwd!, target]
+        switch queryRows(db: db, sql: exactSQL, bindings: exactBindings) {
+        case .error(let code): return .error(code)
+        case .rows(let exact):
+            let outcome = classify(target: target, rows: exact)
+            switch outcome {
+            case .unique, .ambiguous: return outcome
+            case .none, .error: break
+            }
+        }
+
+        guard let prefix = truncatedPrefix(of: target) else { return .none }
+        let prefixedOutcome: QueryOutcome
         if let cwd {
-            prefixed = queryRowsWithCwdPrefix(
+            prefixedOutcome = queryRowsWithCwdPrefix(
                 db: db,
-                sql: "SELECT id, title FROM threads WHERE cwd = ?1 AND substr(title, 1, ?2) = ?3 LIMIT 2",
+                sql: "SELECT id, \(column) FROM threads WHERE cwd = ?1 AND substr(\(column), 1, ?2) = ?3 LIMIT 2",
                 cwd: cwd,
-                intPrefixLength: prefix.count,
+                intPrefixLength: prefix.unicodeScalars.count,
                 prefix: prefix
             )
         } else {
-            prefixed = queryRows(
+            prefixedOutcome = queryRows(
                 db: db,
-                sql: "SELECT id, title FROM threads WHERE substr(title, 1, ?1) = ?2 LIMIT 2",
-                intPrefixLength: prefix.count,
+                sql: "SELECT id, \(column) FROM threads WHERE substr(\(column), 1, ?1) = ?2 LIMIT 2",
+                intPrefixLength: prefix.unicodeScalars.count,
                 prefix: prefix
             )
         }
-        return uniqueMatch(for: target, in: prefixed)
+        switch prefixedOutcome {
+        case .error(let code): return .error(code)
+        case .rows(let prefixed): return classify(target: target, rows: prefixed)
+        }
     }
 
     private static func truncatedPrefix(of target: String) -> String? {
@@ -176,20 +242,23 @@ enum SessionIDLookup {
         return prefix
     }
 
-    private static func uniqueMatch(for target: String, in rows: [(id: String, title: String)]) -> Match? {
-        guard let found = WindowObjectRules.uniqueSessionID(matchingWindowTitle: target, in: rows) else {
-            return nil
+    private static func classify(target: String, rows: [(id: String, title: String)]) -> LookupOutcome {
+        guard !rows.isEmpty else { return .none }
+        if let found = WindowObjectRules.uniqueSessionID(matchingWindowTitle: target, in: rows) {
+            return .unique(Match(id: found.id, title: found.title))
         }
-        return Match(id: found.id, title: found.title)
+        let distinctIDs = Set(rows.compactMap { WindowObjectRules.label($0.id, limit: 128) })
+        return distinctIDs.count > 1 ? .ambiguous : .none
     }
 
     private static func queryRows(
         db: OpaquePointer,
         sql: String,
         bindings: [String]
-    ) -> [(id: String, title: String)] {
+    ) -> QueryOutcome {
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
+        let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+        guard rc == SQLITE_OK, let stmt else { return .error(rc) }
         defer { sqlite3_finalize(stmt) }
         for (index, value) in bindings.enumerated() {
             sqlite3_bind_text(stmt, Int32(index + 1), value, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
@@ -202,9 +271,10 @@ enum SessionIDLookup {
         sql: String,
         intPrefixLength: Int,
         prefix: String
-    ) -> [(id: String, title: String)] {
+    ) -> QueryOutcome {
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
+        let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+        guard rc == SQLITE_OK, let stmt else { return .error(rc) }
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_int(stmt, 1, Int32(intPrefixLength))
         sqlite3_bind_text(stmt, 2, prefix, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
@@ -217,9 +287,10 @@ enum SessionIDLookup {
         cwd: String,
         intPrefixLength: Int,
         prefix: String
-    ) -> [(id: String, title: String)] {
+    ) -> QueryOutcome {
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
+        let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+        guard rc == SQLITE_OK, let stmt else { return .error(rc) }
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_text(stmt, 1, cwd, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
         sqlite3_bind_int(stmt, 2, Int32(intPrefixLength))
@@ -227,15 +298,19 @@ enum SessionIDLookup {
         return collectRows(stmt)
     }
 
-    private static func collectRows(_ stmt: OpaquePointer) -> [(id: String, title: String)] {
+    private static func collectRows(_ stmt: OpaquePointer) -> QueryOutcome {
         var rows: [(id: String, title: String)] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            guard let idPtr = sqlite3_column_text(stmt, 0),
-                  let titlePtr = sqlite3_column_text(stmt, 1) else { continue }
-            let id = String(cString: idPtr)
-            let title = String(cString: titlePtr)
-            rows.append((id: id, title: title))
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_ROW {
+                guard let idPtr = sqlite3_column_text(stmt, 0),
+                      let titlePtr = sqlite3_column_text(stmt, 1) else { continue }
+                rows.append((id: String(cString: idPtr), title: String(cString: titlePtr)))
+            } else if rc == SQLITE_DONE {
+                return .rows(rows)
+            } else {
+                return .error(rc)
+            }
         }
-        return rows
     }
 }

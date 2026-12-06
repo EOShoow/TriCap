@@ -8,7 +8,14 @@ import TriCapKit
 public enum BrowserWindowURL {
     public struct Result: Sendable {
         public let url: String?
+        public let localConversationID: String?
         public let permissionDenied: Bool
+
+        public init(url: String?, localConversationID: String? = nil, permissionDenied: Bool) {
+            self.url = url
+            self.localConversationID = localConversationID
+            self.permissionDenied = permissionDenied
+        }
     }
 
     /// A fixed allowlist also keeps app names and window titles out of executable script text.
@@ -45,8 +52,12 @@ public enum BrowserWindowURL {
             fromQuartzRect: CGRect(x: left, y: top, width: right - left, height: bottom - top),
             primaryHeightInPoints: primaryHeight
         )
+        let matched = BrowserPageReference.matchesWindow(title: title, frame: frame, for: window)
         return Result(
-            url: BrowserPageReference.matchingURL(url, title: title, frame: frame, for: window),
+            url: matched ? BrowserPageReference.webURL(url) : nil,
+            localConversationID: matched
+                ? WindowObjectRules.antigravityConversationID(from: url, allowPrivateHostWithProject: true)
+                : nil,
             permissionDenied: false
         )
     }

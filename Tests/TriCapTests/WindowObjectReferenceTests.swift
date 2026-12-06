@@ -183,6 +183,173 @@ import TriCapKit
                                                 indexURL: codexIndex, databaseURL: codexDB) == nil)
     }
 
+    @Test func selectsActiveAntigravityWebAreaAmongMultiplePinnedTabs() throws {
+        let stale = WindowObjectRules.AntigravityWebAreaCandidate(
+            conversationID: "b41cdbb1-9d48-49e4-8932-a972c4f09062",
+            title: "20261204 Update Stuck At 63 Percent - 041_AI4Gaming - Antigravity",
+            frame: CGRect(x: 0, y: 0, width: 1600, height: 870),
+            isPriority: false,
+            order: 0
+        )
+        let active = WindowObjectRules.AntigravityWebAreaCandidate(
+            conversationID: "d5a3e230-9803-4431-926b-86bd6904ad86",
+            title: "20261206 TriCap看板动效与Air版本核查 - 044_TriCap - Antigravity",
+            frame: CGRect(x: 0, y: 0, width: 1600, height: 870),
+            isPriority: false,
+            order: 1
+        )
+        // Matching windowTitle picks the active pinned tab, never the first stale DOM web area.
+        let picked = WindowObjectRules.selectAntigravityWebArea(
+            candidates: [stale, active],
+            windowTitle: "20261206 TriCap看板动效..."
+        )
+        #expect(picked?.conversationID == active.conversationID)
+
+        // When only a stale web area exists whose title contradicts windowTitle, return nil so DB lookup resolves it.
+        let contradicted = WindowObjectRules.selectAntigravityWebArea(
+            candidates: [stale],
+            windowTitle: "20261206 TriCap看板动效..."
+        )
+        #expect(contradicted == nil)
+
+        // Ambiguous workspace-stripped titles ("Plan - Alpha" vs "Plan - Beta") must return nil, never guess.
+        let planA = WindowObjectRules.AntigravityWebAreaCandidate(
+            conversationID: "11111111-1111-1111-1111-111111111111",
+            title: "Plan - Alpha - Antigravity",
+            frame: CGRect(x: 0, y: 0, width: 1200, height: 800),
+            isPriority: true,
+            order: 0
+        )
+        let planB = WindowObjectRules.AntigravityWebAreaCandidate(
+            conversationID: "22222222-2222-2222-2222-222222222222",
+            title: "Plan - Beta - Antigravity",
+            frame: CGRect(x: 0, y: 0, width: 1200, height: 800),
+            isPriority: false,
+            order: 1
+        )
+        #expect(WindowObjectRules.selectAntigravityWebArea(candidates: [planA, planB], windowTitle: "Plan") == nil)
+        #expect(WindowObjectRules.selectAntigravityWebArea(candidates: [planA, planB], windowTitle: "Plan - ...") == nil)
+        // Single candidate "Plan - Beta" must NEVER match "Plan - Alpha" by stripping both sides.
+        #expect(WindowObjectRules.selectAntigravityWebArea(candidates: [planB], windowTitle: "Plan - Alpha") == nil)
+        // Incomplete scan must not accept a non-priority fuzzy match.
+        #expect(WindowObjectRules.selectAntigravityWebArea(candidates: [planB], windowTitle: "Plan", scanComplete: false) == nil)
+        // Generic/empty window title refuses non-priority cached web areas, accepting only a unique priority hit.
+        #expect(WindowObjectRules.selectAntigravityWebArea(candidates: [planB], windowTitle: "Antigravity") == nil)
+        #expect(WindowObjectRules.selectAntigravityWebArea(candidates: [planB], windowTitle: nil) == nil)
+        #expect(WindowObjectRules.selectAntigravityWebArea(candidates: [planA, planB], windowTitle: "Antigravity")?.conversationID == planA.conversationID)
+        // Conflicting priority hits (even if one temporarily reports zero size) must return nil.
+        let zeroSizePriorityB = WindowObjectRules.AntigravityWebAreaCandidate(
+            conversationID: planB.conversationID,
+            title: planB.title,
+            frame: .zero,
+            isPriority: true,
+            order: 2
+        )
+        #expect(WindowObjectRules.selectAntigravityWebArea(candidates: [planA, zeroSizePriorityB], windowTitle: "Antigravity") == nil)
+        // Loopback IPv6 [::1] extracts conversation ID even when URLComponents retains brackets.
+        #expect(
+            WindowObjectRules.antigravityConversationID(
+                from: "https://[::1]:59109/c/d5a3e230-9803-4431-926b-86bd6904ad86",
+                allowPrivateHostWithProject: true
+            ) == "d5a3e230-9803-4431-926b-86bd6904ad86"
+        )
+
+        // Private/Tailscale IPv4 & IPv6 ULA with ?project=<uuid> extract UUID; spoofed/public hosts are rejected.
+        #expect(
+            WindowObjectRules.antigravityConversationID(
+                from: "https://100.119.136.36:59109/c/d5a3e230-9803-4431-926b-86bd6904ad86?project=b24d6274-70fb-4529-8cdf-dc6492b4b52b",
+                allowPrivateHostWithProject: true
+            ) == "d5a3e230-9803-4431-926b-86bd6904ad86"
+        )
+        #expect(
+            WindowObjectRules.antigravityConversationID(
+                from: "https://[fd7a:115c:a1e0::1]:59109/c/d5a3e230-9803-4431-926b-86bd6904ad86?project=b24d6274-70fb-4529-8cdf-dc6492b4b52b",
+                allowPrivateHostWithProject: true
+            ) == "d5a3e230-9803-4431-926b-86bd6904ad86"
+        )
+        #expect(
+            WindowObjectRules.antigravityConversationID(
+                from: "https://10.2.3.4.example.com:59109/c/d5a3e230-9803-4431-926b-86bd6904ad86?project=b24d6274-70fb-4529-8cdf-dc6492b4b52b",
+                allowPrivateHostWithProject: true
+            ) == nil
+        )
+        #expect(
+            WindowObjectRules.antigravityConversationID(
+                from: "https://[2001:4860:4860::8888]:59109/c/d5a3e230-9803-4431-926b-86bd6904ad86?project=b24d6274-70fb-4529-8cdf-dc6492b4b52b",
+                allowPrivateHostWithProject: true
+            ) == nil
+        )
+        #expect(
+            WindowObjectRules.antigravityConversationID(
+                from: "https://chatgpt.com/c/d5a3e230-9803-4431-926b-86bd6904ad86?project=b24d6274-70fb-4529-8cdf-dc6492b4b52b",
+                allowPrivateHostWithProject: true
+            ) == nil
+        )
+    }
+
+    @Test func codexDatabaseLookupReadsDisplayedNameColumnAndAntigravityStripsWorkspaceSuffix() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "tricap-session-v2-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let agyDB = dir.appending(path: "conversation_summaries.db")
+        try executeSQL(at: agyDB, statements: [
+            "CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT);",
+            "INSERT INTO conversation_summaries VALUES ('d5a3e230-9803-4431-926b-86bd6904ad86', '20261206 TriCap看板动效与Air版本核查');",
+            "INSERT INTO conversation_summaries VALUES ('aaaa1111-1111-1111-1111-111111111111', 'Plan - Long Alpha');",
+            "INSERT INTO conversation_summaries VALUES ('bbbb2222-2222-2222-2222-222222222222', 'Plan - Long Beta');",
+            "INSERT INTO conversation_summaries VALUES ('cccc3333-3333-3333-3333-333333333333', 'Plan');",
+            "INSERT INTO conversation_summaries VALUES ('dddd4444-4444-4444-4444-444444444444', 'Cafe\u{0301} Review Notes');"
+        ])
+        #expect(
+            SessionIDLookup.lookupAntigravitySync(
+                windowTitle: "20261206 TriCap看板动效与Air版本核查 - 044_TriCap - Antigravity",
+                databaseURL: agyDB
+            ) == SessionIDLookup.Match(id: "d5a3e230-9803-4431-926b-86bd6904ad86", title: "20261206 TriCap看板动效与Air版本核查")
+        )
+        // Ambiguous prefix on "Plan - Long..." must stop instead of stripping to "Plan" and returning cccc3333.
+        #expect(
+            SessionIDLookup.lookupAntigravitySync(
+                windowTitle: "Plan - Long…",
+                databaseURL: agyDB
+            ) == nil
+        )
+        // Decomposed Unicode accent prefix matches SQLite substr scalar length cleanly.
+        #expect(
+            SessionIDLookup.lookupAntigravitySync(
+                windowTitle: "Cafe\u{0301} Rev...",
+                databaseURL: agyDB
+            ) == SessionIDLookup.Match(id: "dddd4444-4444-4444-4444-444444444444", title: "Cafe\u{0301} Review Notes")
+        )
+
+        let codexIndex = dir.appending(path: "empty_index.jsonl")
+        let codexDB = dir.appending(path: "state_5.sqlite")
+        try executeSQL(at: codexDB, statements: [
+            "CREATE TABLE threads (id TEXT, name TEXT, title TEXT, cwd TEXT);",
+            "INSERT INTO threads VALUES ('01a2086b-bc7d-7dc1-849e-a363c8541baa', '查看可用 skill', '你有几个skill', '/Users/eoshow/Code/044_TriCap');",
+            "INSERT INTO threads VALUES ('11111111-1111-1111-1111-111111111111', 'Shared', 'First prompt A', '/Users/eoshow/Code/044_TriCap');",
+            "INSERT INTO threads VALUES ('22222222-2222-2222-2222-222222222222', 'Shared', 'First prompt B', '/Users/eoshow/Code/044_TriCap');",
+            "INSERT INTO threads VALUES ('33333333-3333-3333-3333-333333333333', 'Other', 'Shared', '/Users/eoshow/Code/044_TriCap');"
+        ])
+        #expect(
+            SessionIDLookup.lookupCodexSync(
+                title: "查看可用 skill",
+                workspacePath: nil,
+                indexURL: codexIndex,
+                databaseURL: codexDB
+            ) == SessionIDLookup.Match(id: "01a2086b-bc7d-7dc1-849e-a363c8541baa", title: "查看可用 skill")
+        )
+        // Ambiguous `name = Shared` must return nil and NEVER fall back to `title = Shared` (33333333).
+        #expect(
+            SessionIDLookup.lookupCodexSync(
+                title: "Shared",
+                workspacePath: "/Users/eoshow/Code/044_TriCap",
+                indexURL: codexIndex,
+                databaseURL: codexDB
+            ) == nil
+        )
+    }
+
     private func executeSQL(at url: URL, statements: [String]) throws {
         var db: OpaquePointer?
         #expect(sqlite3_open(url.path, &db) == SQLITE_OK)

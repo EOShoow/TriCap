@@ -26,15 +26,22 @@ public enum BrowserPageReference {
 
     /// Both frames use AppKit global points. The browser's scripting window ID is not assumed
     /// to be a CGWindowID, so its front window must match the captured title AND frame.
-    public static func matchingURL(
-        _ url: String?, title: String?, frame: CGRect, for window: WindowCandidate
-    ) -> String? {
+    public static func matchesWindow(
+        title: String?, frame: CGRect, for window: WindowCandidate
+    ) -> Bool {
         guard let title = WindowReference.visibleText(title),
               title == WindowReference.visibleText(window.title),
               abs(frame.minX - window.frame.minX) <= 2,
               abs(frame.minY - window.frame.minY) <= 2,
               abs(frame.width - window.frame.width) <= 2,
-              abs(frame.height - window.frame.height) <= 2 else { return nil }
+              abs(frame.height - window.frame.height) <= 2 else { return false }
+        return true
+    }
+
+    public static func matchingURL(
+        _ url: String?, title: String?, frame: CGRect, for window: WindowCandidate
+    ) -> String? {
+        guard matchesWindow(title: title, frame: frame, for: window) else { return nil }
         return webURL(url)
     }
 }

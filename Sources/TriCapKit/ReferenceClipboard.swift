@@ -9,6 +9,8 @@ public final class ReferenceClipboard {
         let windowID: UInt32
         let processID: Int32
         let sessionID: String?
+        let pageURL: String?
+        let sessionTitle: String?
         let feishuTarget: FeishuTarget?
     }
 
@@ -25,7 +27,7 @@ public final class ReferenceClipboard {
         public fileprivate(set) var text: String
         public fileprivate(set) var sessionID: String? = nil
         fileprivate var revision = UUID()
-        fileprivate let window: WindowIdentity?
+        fileprivate var window: WindowIdentity?
     }
 
     public struct Selection {
@@ -256,22 +258,52 @@ public final class ReferenceClipboard {
         }
         let summary = details.compactMap { $0 }.joined(separator: " · ")
         let sessionID = object?.sessionID
+        let pageURL = (object?.kind == .browser || reference.url != nil)
+            ? WindowReference.visibleText(object?.url ?? reference.url)
+            : nil
+        let isSessionCapable = object?.kind == .antigravity || object?.kind == .codex || object?.kind == .editor
+        // For `.editor`, `object?.name` is the active filename rather than the conversation title.
+        let resolvedSessionTitle: String? = if object?.kind == .editor {
+            WindowReference.visibleText(reference.windowTitle)
+        } else {
+            WindowReference.visibleText(object?.name) ?? WindowReference.visibleText(reference.windowTitle)
+        }
+        let sessionTitle: String? = (sessionID == nil && isSessionCapable) ? resolvedSessionTitle : nil
         let target = object.flatMap { object -> FeishuTarget? in
             guard object.kind == .feishu, object.url != nil || object.approval != nil || attachment != nil else { return nil }
             return FeishuTarget(url: object.url, serial: object.approval?.serial, attachment: attachment)
         }
         // The mail header does not expose a stable message ID.
         let identity = mail == nil ? WindowIdentity(windowID: reference.windowID, processID: reference.processID,
-                                                    sessionID: sessionID, feishuTarget: target) : nil
+                                                    sessionID: sessionID, pageURL: pageURL,
+                                                    sessionTitle: sessionTitle, feishuTarget: target) : nil
         let text = WindowReferenceMarkdown.clipboardText(for: [WindowReferenceMarkdown.window(reference)])
             .trimmingCharacters(in: .newlines)
 
         let id: Item.ID
-        if let identity, let index = items.firstIndex(where: { $0.window == identity }) {
+        let matchIndex: Int?
+        if let identity {
+            if let exact = items.firstIndex(where: { $0.window == identity }) {
+                matchIndex = exact
+            } else if sessionID != nil, isSessionCapable, let resolvedSessionTitle {
+                // Upgrade a uniquely matching unresolved placeholder from the same window instead of splitting into two dots.
+                let placeholder = WindowIdentity(windowID: reference.windowID, processID: reference.processID,
+                                                 sessionID: nil, pageURL: pageURL,
+                                                 sessionTitle: resolvedSessionTitle, feishuTarget: target)
+                let candidates = items.indices.filter { items[$0].window == placeholder }
+                matchIndex = candidates.count == 1 ? candidates[0] : nil
+            } else {
+                matchIndex = nil
+            }
+        } else {
+            matchIndex = nil
+        }
+        if let index = matchIndex {
             items[index].title = title
             items[index].summary = summary
             items[index].text = text
             items[index].sessionID = sessionID
+            items[index].window = identity
             items[index].revision = UUID()
             id = items[index].id
         } else {

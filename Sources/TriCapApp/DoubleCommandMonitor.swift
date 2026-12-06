@@ -2,19 +2,21 @@ import AppKit
 import CoreGraphics
 import TriCapKit
 
-/// Listens for Command-Command system-wide.
+/// Listens for Command-Command (and Command-V paste delivery) system-wide.
 ///
 /// Carbon hot keys cannot bind a bare modifier, so this one gesture uses a listen-only event tap,
-/// which needs macOS Input Monitoring. The tap never changes or blocks an event, and it only reads
-/// *that* an ordinary key went down and which modifiers are held — never which key, never text.
+/// which needs macOS Input Monitoring. The tap never changes or blocks an event, and it only checks
+/// modifier transitions plus whether a keyDown is Command-V — never reading or logging typed text.
 /// Without the permission nothing is installed and nothing prompts; the menu command still works.
 @MainActor
 final class DoubleCommandMonitor {
 
     static let shared = DoubleCommandMonitor()
 
-    /// Called on the main thread once per recognised gesture.
+    /// Called on the main thread once per recognised ⌘⌘ gesture.
     var onTrigger: (() -> Void)?
+    /// Called on the main thread when the user presses ⌘V (excluding TriCap's own synthetic paste).
+    var onPaste: (() -> Void)?
 
     var isRunning: Bool { tap != nil }
 
@@ -79,7 +81,26 @@ final class DoubleCommandMonitor {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             recognizer = DoubleCommandTap()
         case .keyDown:
+            if event.getIntegerValueField(.eventSourceUserData) == ReferenceDropAutoPaste.syntheticPasteUserData {
+                return
+            }
             recognizer.keyPressed()
+            let flags = event.flags
+            if flags.contains(.maskCommand) {
+                let chars = NSEvent(cgEvent: event)?.charactersIgnoringModifiers
+                let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+                if DoubleCommandTap.isPasteShortcut(
+                    charactersIgnoringModifiers: chars,
+                    keyCode: keyCode,
+                    command: true,
+                    shift: flags.contains(.maskShift),
+                    option: flags.contains(.maskAlternate),
+                    control: flags.contains(.maskControl),
+                    function: flags.contains(.maskSecondaryFn)
+                ) {
+                    onPaste?()
+                }
+            }
         case .flagsChanged:
             let flags = event.flags
             let bothBits = Self.leftCommandBit | Self.rightCommandBit

@@ -57,6 +57,7 @@ struct ReferenceDotShelfView: View {
     var onHover: (ReferenceClipboard.Item.ID, NSView, Bool) -> Void = { _, _, _ in }
     var onNotice: (String, Bool) -> Void = { _, _ in }
     var onMove: () -> Void = {}
+    var onInteractionChange: (Bool) -> Void = { _ in }
     var positionMenu: () -> NSMenu? = { nil }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -137,7 +138,7 @@ struct ReferenceDotShelfView: View {
         .accessibilityHidden(true)
         .overlay {
             ReferenceDotDragArea(clipboard: clipboard, item: nil, onCopy: onCopy, onEdit: onEdit, onHover: onHover,
-                                 onNotice: onNotice)
+                                 onNotice: onNotice, onInteractionChange: onInteractionChange)
         }
     }
 
@@ -185,7 +186,7 @@ struct ReferenceDotShelfView: View {
         .accessibilityHidden(true)
         .overlay {
             ReferenceDotDragArea(clipboard: clipboard, item: item, onCopy: onCopy, onEdit: onEdit, onHover: onHover,
-                                 onNotice: onNotice)
+                                 onNotice: onNotice, onInteractionChange: onInteractionChange)
         }
     }
 

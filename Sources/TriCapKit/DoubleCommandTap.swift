@@ -69,4 +69,25 @@ public struct DoubleCommandTap: Sendable {
         pressedAt = nil
         firstTapEndedAt = nil
     }
+
+    /// Matches macOS Paste shortcuts (`⌘V`, `⇧⌘V`, `⇧⌥⌘V`) while rejecting unrelated modifier combos.
+    /// Uses `charactersIgnoringModifiers` for keyboard-layout awareness (e.g. Dvorak/Colemak) and
+    /// falls back to the ANSI V keycode (`0x09`) only when the character is unavailable.
+    public static func isPasteShortcut(
+        charactersIgnoringModifiers: String?,
+        keyCode: Int64,
+        command: Bool,
+        shift: Bool,
+        option: Bool,
+        control: Bool,
+        function: Bool
+    ) -> Bool {
+        guard command, !control, !function else { return false }
+        // Allow ⌘V, ⇧⌘V, and ⇧⌥⌘V (Paste and Match Style); reject bare ⌥⌘V.
+        if option && !shift { return false }
+        if let chars = charactersIgnoringModifiers, !chars.isEmpty {
+            return chars.lowercased() == "v"
+        }
+        return keyCode == 0x09
+    }
 }

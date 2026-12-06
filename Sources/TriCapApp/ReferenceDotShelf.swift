@@ -3,27 +3,36 @@ import SwiftUI
 import TriCapKit
 
 @MainActor
-final class ReferenceDotShelfController: NSObject, NSWindowDelegate {
+final class ReferenceDotShelfController: NSObject, NSWindowDelegate, NSMenuDelegate {
     private let clipboard: ReferenceClipboard
     private let store: SettingsStore
     private let presentation = ReferenceDotShelfPresentation()
     private let onCopy: (ReferenceClipboard.Selection) -> Bool
     private let onEdit: (ReferenceClipboard.Item.ID?) -> Void
     private let onNotice: (String, Bool) -> Void
+    private let isEditorVisible: () -> Bool
     private var panel: ReferenceDotShelfPanel?
     private var preview: NSPanel?
     private var positioning = false
     private var savePosition: Task<Void, Never>?
     private var settleBump: Task<Void, Never>?
+    private var idleDismissTask: Task<Void, Never>?
+    private var activeInteractionCount = 0
+
+    private var hasActiveInteraction: Bool {
+        activeInteractionCount > 0 || presentation.hoveredID != nil || savePosition != nil || isEditorVisible()
+    }
 
     init(clipboard: ReferenceClipboard, store: SettingsStore, onCopy: @escaping (ReferenceClipboard.Selection) -> Bool,
          onEdit: @escaping (ReferenceClipboard.Item.ID?) -> Void,
-         onNotice: @escaping (String, Bool) -> Void = { _, _ in }) {
+         onNotice: @escaping (String, Bool) -> Void = { _, _ in },
+         isEditorVisible: @escaping () -> Bool = { false }) {
         self.clipboard = clipboard
         self.store = store
         self.onCopy = onCopy
         self.onEdit = onEdit
         self.onNotice = onNotice
+        self.isEditorVisible = isEditorVisible
         super.init()
         NotificationCenter.default.addObserver(
             self, selector: #selector(screenParametersChanged),
@@ -36,6 +45,40 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate {
         presentation.capture = .init(itemID: id)
         updateShelf(raise: true)
         bump()
+        refreshIdleDismiss()
+    }
+
+    func setInteractionActive(_ active: Bool) {
+        if active {
+            activeInteractionCount += 1
+            idleDismissTask?.cancel()
+            idleDismissTask = nil
+            clipboard.noteInteraction()
+        } else {
+            activeInteractionCount = max(0, activeInteractionCount - 1)
+            clipboard.noteInteraction()
+            refreshIdleDismiss()
+        }
+    }
+
+    func refreshIdleDismiss() {
+        idleDismissTask?.cancel()
+        idleDismissTask = nil
+        guard !clipboard.items.isEmpty, !hasActiveInteraction else { return }
+        let delay = max(0.5, clipboard.remainingIdleTime())
+        idleDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            self.idleDismissTask = nil
+            guard !self.clipboard.items.isEmpty else { return }
+            if self.hasActiveInteraction {
+                self.clipboard.noteInteraction()
+                return
+            }
+            if !self.clipboard.expireIfIdle() {
+                self.refreshIdleDismiss()
+            }
+        }
     }
 
     private func copyAndReturnFocus(_ selection: ReferenceClipboard.Selection) {
@@ -47,6 +90,7 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate {
             panel.orderFrontRegardless()
         }
         bump()
+        refreshIdleDismiss()
     }
 
     private func bump() {
@@ -73,6 +117,8 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate {
 
     private func updateShelf(raise: Bool = false) {
         guard !clipboard.items.isEmpty else {
+            idleDismissTask?.cancel()
+            idleDismissTask = nil
             hidePreview()
             settleBump?.cancel()
             presentation.scale = 1
@@ -88,6 +134,7 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate {
             hidePreview()
         }
         if raise || !panel.isVisible { panel.orderFrontRegardless() }
+        refreshIdleDismiss()
     }
 
     private func makePanel(size: CGSize) -> ReferenceDotShelfPanel {
@@ -98,6 +145,7 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate {
             onHover: { [weak self] id, source, inside in self?.hover(id, source: source, inside: inside) },
             onNotice: onNotice,
             onMove: { [weak self] in self?.beginMoving() },
+            onInteractionChange: { [weak self] active in self?.setInteractionActive(active) },
             positionMenu: { [weak self] in self?.makePositionMenu() }
         ))
         hosting.positionMenu = { [weak self] in self?.makePositionMenu() }
@@ -144,11 +192,19 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate {
     }
 
     func placementChanged() {
+        let wasMoving = savePosition != nil
         savePosition?.cancel()
         savePosition = nil
-        guard let panel, panel.isVisible else { return }
+        if wasMoving {
+            clipboard.noteInteraction()
+        }
+        guard let panel, panel.isVisible else {
+            if wasMoving { refreshIdleDismiss() }
+            return
+        }
         let size = ReferenceDotShelfLayout(count: clipboard.items.count).windowSize
         movePanel(panel, to: shelfFrame(size: size), animated: store.settings.referenceShelfPlacement.anchor == nil)
+        if wasMoving { refreshIdleDismiss() }
     }
 
     func windowWillMove(_ notification: Notification) { beginMoving() }
@@ -165,6 +221,9 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate {
 
     private func trackWindowMove(from origin: CGPoint?) {
         hidePreview()
+        idleDismissTask?.cancel()
+        idleDismissTask = nil
+        clipboard.noteInteraction()
         savePosition = Task { [weak self] in
             // The window server owns the drag and may not deliver a mouse-up to the shelf.
             repeat {
@@ -178,12 +237,14 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate {
                 let placement = self.store.settings.referenceShelfPlacement.afterDrag(frame: panel.frame, on: self.geometry(screen))
                 self.store.settings.referenceShelfPlacement = placement
             }
+            self.clipboard.noteInteraction()
             self.updateShelf()
         }
     }
 
     private func makePositionMenu() -> NSMenu {
         let menu = NSMenu()
+        menu.delegate = self
         let placement = store.settings.referenceShelfPlacement
         for (corner, title) in [(ReferenceShelfCorner.topRight, "停靠到右上角"), (.topLeft, "停靠到左上角"),
                                 (.bottomRight, "停靠到右下角"), (.bottomLeft, "停靠到左下角")] {
@@ -218,6 +279,9 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate {
         guard let panel, panel.isVisible, source.window === panel,
               let screen = panel.screen, let item = clipboard.items.first(where: { $0.id == id }) else { return }
         presentation.hoveredID = id
+        idleDismissTask?.cancel()
+        idleDismissTask = nil
+        clipboard.noteInteraction()
         let size = ReferenceDotPreview.size
         let dot = panel.convertToScreen(source.convert(source.bounds, to: nil))
         let visible = screen.visibleFrame
@@ -253,8 +317,17 @@ final class ReferenceDotShelfController: NSObject, NSWindowDelegate {
         return preview
     }
 
+    func menuWillOpen(_ menu: NSMenu) { setInteractionActive(true) }
+
+    func menuDidClose(_ menu: NSMenu) { setInteractionActive(false) }
+
     private func hidePreview() {
+        let wasHovering = presentation.hoveredID != nil
         presentation.hoveredID = nil
+        if wasHovering {
+            clipboard.noteInteraction()
+            refreshIdleDismiss()
+        }
         guard let preview else { return }
         preview.parent?.removeChildWindow(preview)
         preview.orderOut(nil)

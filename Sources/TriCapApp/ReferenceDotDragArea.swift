@@ -9,6 +9,7 @@ struct ReferenceDotDragArea: NSViewRepresentable {
     let onEdit: (ReferenceClipboard.Item.ID?) -> Void
     let onHover: (ReferenceClipboard.Item.ID, NSView, Bool) -> Void
     var onNotice: (String, Bool) -> Void = { _, _ in }
+    var onInteractionChange: (Bool) -> Void = { _ in }
 
     func makeNSView(context: Context) -> ReferenceDotDragSource {
         ReferenceDotDragSource(clipboard: clipboard)
@@ -20,6 +21,7 @@ struct ReferenceDotDragArea: NSViewRepresentable {
         view.onEdit = onEdit
         view.onHover = onHover
         view.onNotice = onNotice
+        view.onInteractionChange = onInteractionChange
         if let item {
             view.setAccessibilityLabel(item.title)
             view.setAccessibilityHelp(item.summary)
@@ -35,12 +37,13 @@ struct ReferenceDotDragArea: NSViewRepresentable {
 }
 
 /// One SwiftUI dot or all-handle. AppKit owns the press, drag session and context menu.
-final class ReferenceDotDragSource: NSView, NSDraggingSource {
+final class ReferenceDotDragSource: NSView, NSDraggingSource, NSMenuDelegate {
     var itemID: ReferenceClipboard.Item.ID?
     var onCopy: (ReferenceClipboard.Selection) -> Void = { _ in }
     var onEdit: (ReferenceClipboard.Item.ID?) -> Void = { _ in }
     var onHover: (ReferenceClipboard.Item.ID, NSView, Bool) -> Void = { _, _, _ in }
     var onNotice: (String, Bool) -> Void = { _, _ in }
+    var onInteractionChange: (Bool) -> Void = { _ in }
 
     private struct Lift {
         let selection: ReferenceClipboard.Selection
@@ -50,6 +53,7 @@ final class ReferenceDotDragSource: NSView, NSDraggingSource {
 
     private let clipboard: ReferenceClipboard
     private var pressLocation: CGPoint?
+    private var holdingPressInteraction = false
     private var lastDotClick: (id: ReferenceClipboard.Item.ID, time: TimeInterval, wasSelected: Bool)?
     private var hoverTracking: NSTrackingArea?
     private var lift: Lift?
@@ -88,11 +92,27 @@ final class ReferenceDotDragSource: NSView, NSDraggingSource {
         if let itemID { onHover(itemID, self, false) }
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil, holdingPressInteraction {
+            holdingPressInteraction = false
+            onInteractionChange(false)
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     override func mouseDown(with event: NSEvent) {
         pressLocation = event.locationInWindow
+        if !holdingPressInteraction {
+            holdingPressInteraction = true
+            onInteractionChange(true)
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
+        if holdingPressInteraction {
+            holdingPressInteraction = false
+            onInteractionChange(false)
+        }
         guard pressLocation != nil else { return }
         pressLocation = nil
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
@@ -140,6 +160,12 @@ final class ReferenceDotDragSource: NSView, NSDraggingSource {
                                      width: image.size.width, height: image.size.height), contents: image)
         lift = Lift(selection: selection, shelfFrame: window.frame, keepAtPickup: event.modifierFlags.contains(.option))
         dragWindow = window
+        if holdingPressInteraction {
+            // Hand off the active interaction hold seamlessly from press to drag session.
+            holdingPressInteraction = false
+        } else {
+            onInteractionChange(true)
+        }
         let session = beginDraggingSession(with: [item], event: event, source: self)
         session.animatesToStartingPositionsOnCancelOrFail = true
         session.draggingFormation = .none
@@ -157,6 +183,7 @@ final class ReferenceDotDragSource: NSView, NSDraggingSource {
         self.lift = nil
         let shelfFrame = dragWindow?.frame ?? lift.shelfFrame
         dragWindow = nil
+        defer { onInteractionChange(false) }
         let dropPoint = NSEvent.mouseLocation
         let retaining = lift.keepAtPickup || NSEvent.modifierFlags.contains(.option)
         if !operation.isEmpty, !shelfFrame.contains(dropPoint),
@@ -181,6 +208,7 @@ final class ReferenceDotDragSource: NSView, NSDraggingSource {
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let itemID else { return nil }
         let menu = NSMenu()
+        menu.delegate = self
         menu.autoenablesItems = false
         let copy = menu.addItem(withTitle: "复制此条", action: #selector(copyItem), keyEquivalent: "")
         copy.target = self
@@ -195,6 +223,10 @@ final class ReferenceDotDragSource: NSView, NSDraggingSource {
         onHover(itemID, self, false)
         return menu
     }
+
+    func menuWillOpen(_ menu: NSMenu) { onInteractionChange(true) }
+
+    func menuDidClose(_ menu: NSMenu) { onInteractionChange(false) }
 
     @objc private func copyItem() {
         if let itemID, let selection = clipboard.selection(for: itemID) { onCopy(selection) }

@@ -35,7 +35,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         onNotice: { [weak self] message, isWarning in
             self?.toast.showNotice(message, systemImage: isWarning ? "exclamationmark.triangle" : "clipboard",
                                    isWarning: isWarning)
-        }
+        },
+        isEditorVisible: { [weak self] in self?.referenceClipboardPanel?.isVisible == true }
     )
     private let editorPresenter = EditorPresenter()
     private let toast = ExportToastPresenter()
@@ -77,6 +78,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         registerPinHotKey()
         DoubleCommandMonitor.shared.onTrigger = { [weak self] in
             self?.referenceFrontWindow()
+        }
+        DoubleCommandMonitor.shared.onPaste = { [weak self] in
+            self?.handleUserPaste()
         }
         DoubleCommandMonitor.shared.start()
         pinboard.onCountChanged = { [weak self] in self?.refreshMenu() }
@@ -915,11 +919,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func presentReferenceClipboard(focusing itemID: ReferenceClipboard.Item.ID?) {
         if itemID != nil || referenceClipboardPanel == nil { referenceClipboard.edit(itemID) }
         if referenceClipboardPanel == nil {
-            referenceClipboardPanel = ReferenceClipboardPanel(clipboard: referenceClipboard) { [weak self] selection in
-                self?.copyReferenceSelection(selection) == true
-            }
+            referenceClipboardPanel = ReferenceClipboardPanel(
+                clipboard: referenceClipboard,
+                onCopy: { [weak self] selection in
+                    self?.copyReferenceSelection(selection) == true
+                },
+                onVisibilityChange: { [weak self] in
+                    self?.referenceClipboard.noteInteraction()
+                    self?.referenceShelf.refreshIdleDismiss()
+                }
+            )
         }
+        referenceClipboard.noteInteraction()
         referenceClipboardPanel?.makeKeyAndOrderFront(nil)
+        referenceShelf.refreshIdleDismiss()
+    }
+
+    private func handleUserPaste() {
+        referenceClipboard.notePaste()
+        referenceShelf.refreshIdleDismiss()
     }
 
     private func copyReferenceSelection(_ selection: ReferenceClipboard.Selection) -> Bool {
@@ -998,16 +1016,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let frontPID = front?.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : front?.processIdentifier
         let pasteboard = NSPasteboard.general
         let clipboardCount = pasteboard.changeCount
-        let generation = referenceClipboard.generation
         guard let window = WindowReferenceSurvey.frontWindow(frontmostProcessID: frontPID,
                                                              ownBundleID: Bundle.main.bundleIdentifier) else {
             toast.showNotice("No window in front. Click a window, then press ⌘ twice.", systemImage: "macwindow", isWarning: true)
             return
         }
+        let captureToken: ReferenceClipboard.CaptureToken? = asJSON
+            ? nil
+            : referenceClipboard.beginCapture(atChangeCount: clipboardCount)
         let snapshot = WindowObjectReader.read(window, pointerLocation: pointer)
         let previous = pendingReference
 
         pendingReference = Task { @MainActor in
+            var completedCapture = false
+            defer {
+                if !completedCapture, let captureToken {
+                    referenceClipboard.cancelCapture(captureToken)
+                    referenceShelf.refreshIdleDismiss()
+                }
+            }
             let object = await snapshot.resolve()
             await previous?.value
             guard let reference = WindowReference(
@@ -1027,8 +1054,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     toast.showNotice("Could not copy the window as JSON.", systemImage: "clipboard", isWarning: true)
                     return
                 }
-            } else {
-                guard let capture = referenceClipboard.collect(reference, generation: generation, atChangeCount: clipboardCount)
+            } else if let captureToken {
+                completedCapture = true
+                guard let capture = referenceClipboard.collect(reference, token: captureToken)
                 else { return }
                 referenceShelf.showCapture(capture.itemID)
                 if capture.pasteboardWriteFailed {

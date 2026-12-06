@@ -7,8 +7,11 @@ import TriCapKit
 final class ReferenceClipboardPanel: NSPanel {
     static let defaultSize = CGSize(width: 640, height: 374)
     private static let frameName = "TriCap Reference Clipboard"
+    var onVisibilityChange: (() -> Void)?
 
-    init(clipboard: ReferenceClipboard, onCopy: @escaping (ReferenceClipboard.Selection) -> Bool) {
+    init(clipboard: ReferenceClipboard, onCopy: @escaping (ReferenceClipboard.Selection) -> Bool,
+         onVisibilityChange: (() -> Void)? = nil) {
+        self.onVisibilityChange = onVisibilityChange
         super.init(
             contentRect: CGRect(origin: .zero, size: Self.defaultSize),
             styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
@@ -36,6 +39,18 @@ final class ReferenceClipboardPanel: NSPanel {
             }
         }
         setFrameAutosaveName(Self.frameName)
+    }
+
+    override func orderOut(_ sender: Any?) {
+        let wasVisible = isVisible
+        super.orderOut(sender)
+        if wasVisible { onVisibilityChange?() }
+    }
+
+    override func close() {
+        let wasVisible = isVisible
+        super.close()
+        if wasVisible { onVisibilityChange?() }
     }
 
     /// The accessory app has no Edit menu to route these keys to the panel's editor.
